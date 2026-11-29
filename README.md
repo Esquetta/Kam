@@ -12,19 +12,19 @@ This is an early pre-release (v0.3.0), built by one person. Windows only for now
 ## Screenshots
 
 <p align="center">
-  <img src="assets/dashboard.png" alt="Agent chat workbench, dark theme" width="840">
+  <img src="assets/dashboard.png" alt="Tasks page on first run, dark theme: the rail, the model setup cards and the composer" width="840">
 </p>
 <p align="center">
-  <img src="assets/dashboard-light.png" alt="Agent chat workbench, light theme" width="840">
+  <img src="assets/dashboard-light.png" alt="Tasks page on first run, light theme" width="840">
 </p>
 <p align="center">
-  <img src="assets/skills.png" alt="Skills page: built-in skills grouped by area with per-skill switches" width="840">
+  <img src="assets/extensions.png" alt="Extensions page, Discover tab: keyless MCP servers that can be added with one click" width="840">
 </p>
 <p align="center">
-  <img src="assets/extensions.png" alt="Extensions page: installed MCP servers, plugins, Agent Skills and slash commands" width="840">
+  <img src="assets/integrations.png" alt="Integrations page: Todoist, web search, coding agent CLIs and GitHub" width="840">
 </p>
 <p align="center">
-  <img src="assets/settings.png" alt="Settings page with AI runtime configuration" width="840">
+  <img src="assets/settings.png" alt="Settings page: provider, model and API key for the agent" width="840">
 </p>
 
 ## Download
