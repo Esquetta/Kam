@@ -25,6 +25,10 @@ public sealed class JsonAgentSessionStore : IAgentSessionStore
     // Title and model per session, read from file headers or set before the first save. Guarded by _gate.
     private readonly Dictionary<string, SessionMetadata> _metadata = new(StringComparer.Ordinal);
 
+    // Ids deleted since the app started. A turn that was running when its thread was deleted saves once more
+    // when it ends; that save must not bring the file back. Guarded by _gate.
+    private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
+
     /// <summary>Creates the store in the default location.</summary>
     public JsonAgentSessionStore()
         : this(Path.Combine(
@@ -65,6 +69,11 @@ public sealed class JsonAgentSessionStore : IAgentSessionStore
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            if (_deleted.Contains(id))
+            {
+                return;
+            }
+
             var metadata = ReadMetadata(id, path);
             await WriteDocumentAsync(path, CreateDocument(id, metadata, messages.ToList(), DateTimeOffset.UtcNow), cancellationToken);
         }
@@ -156,6 +165,7 @@ public sealed class JsonAgentSessionStore : IAgentSessionStore
         try
         {
             _metadata.Remove(id);
+            _deleted.Add(id);
             if (File.Exists(path))
             {
                 File.Delete(path);

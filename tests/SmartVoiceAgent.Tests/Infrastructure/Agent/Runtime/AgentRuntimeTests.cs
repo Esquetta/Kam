@@ -962,6 +962,186 @@ public sealed class AgentRuntimeTests : IDisposable
         saved[2].Contents.OfType<FunctionResultContent>().Select(r => r.CallId).Should().Equal("c1", "c2");
     }
 
+    [Fact]
+    public async Task RunTurnAsync_ToolProviderThrows_SkipsItAndTheTurnGoesOn()
+    {
+        var read = Tool(AIFunctionFactory.Create(() => "ok", "files_read"), ToolRisk.Read);
+        var chat = new ScriptedChatClient([Call("c1", "files_read")], [new TextContent("Done.")]);
+        var runtime = CreateRuntime(chat, [read], extraProvider: new ThrowingToolProvider());
+
+        var events = await CollectAsync(runtime, "s1", "go");
+
+        events.OfType<AgentToolCallCompleted>().Should().ContainSingle(e => e.ToolName == "files_read" && e.Success);
+        events.Last().Should().BeOfType<AgentTurnCompleted>().Which.FinalText.Should().Be("Done.");
+    }
+
+    [Theory]
+    [InlineData("Error: file 'a.txt' not found.", true)]
+    [InlineData("Error reading file: access denied", true)]
+    [InlineData("Error (Failed): the skill stopped", true)]
+    [InlineData("Error in Explorer: no window", true)]
+    [InlineData("Error handling in C# starts with exceptions.", false)]
+    [InlineData("Errors are logged to a file.", false)]
+    [InlineData("Done.", false)]
+    public void IsToolError_OnlyMatchesTheFailurePrefixesTheToolsEmit(string text, bool expected)
+    {
+        AgentRuntime.IsToolError(text).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_ToolResultThatMerelyStartsWithError_IsNotAFailedStep()
+    {
+        var read = Tool(AIFunctionFactory.Create(() => "Error handling in C# starts with exceptions.", "files_read"), ToolRisk.Read);
+        var chat = new ScriptedChatClient([Call("c1", "files_read")], [new TextContent("Read it.")]);
+        var runtime = CreateRuntime(chat, [read]);
+
+        var events = await CollectAsync(runtime, "s1", "read");
+
+        events.OfType<AgentToolCallCompleted>().Should().ContainSingle().Which.Success.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_SummaryCallFailsInALongTurn_IsNotTriedAgainInThatTurn()
+    {
+        var big = Tool(AIFunctionFactory.Create(() => new string('x', 40000), "files_read"), ToolRisk.Read);
+        var chat = new ScriptedChatClient(LongTaskResponses(5)) { SummaryFailure = new InvalidOperationException("rate limited") };
+        var runtime = CreateRuntime(chat, [big], maxResultCharacters: 200000, contextTokenBudget: 8000);
+
+        var events = await CollectAsync(runtime, "s1", "dig through everything");
+
+        chat.SummaryRequests.Should().HaveCount(1, "a failed summary call is not repeated every round");
+        events.OfType<AgentContextCompacted>().Should().BeEmpty();
+        events.Last().Should().BeOfType<AgentTurnCompleted>().Which.FinalText.Should().Be("Done.");
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_LongSingleTurn_CompactsInsideTheTurnKeepingTheRequestAndRecentRounds()
+    {
+        var store = new JsonAgentSessionStore(Path.Combine(_directory, "sessions"));
+        var big = Tool(AIFunctionFactory.Create(() => new string('x', 40000), "files_read"), ToolRisk.Read);
+        var chat = new ScriptedChatClient(LongTaskResponses(5)) { Summary = "Goals: dig through everything." };
+        var runtime = CreateRuntime(chat, [big], store: store, maxResultCharacters: 200000, contextTokenBudget: 8000);
+
+        var events = await CollectAsync(runtime, "s1", "dig through everything");
+
+        events.OfType<AgentContextCompacted>().Should().NotBeEmpty();
+        var afterCompaction = chat.Requests[3];
+        afterCompaction.Select(m => m.Role).Should().Equal(
+            ChatRole.System, ChatRole.User, ChatRole.Assistant, ChatRole.Tool, ChatRole.Assistant, ChatRole.Tool);
+        afterCompaction[0].Text.Should().Contain("Goals: dig through everything.");
+        afterCompaction[1].Text.Should().Be("dig through everything");
+        afterCompaction.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Select(c => c.CallId)
+            .Should().Equal(afterCompaction.SelectMany(m => m.Contents).OfType<FunctionResultContent>().Select(r => r.CallId));
+        events.Last().Should().BeOfType<AgentTurnCompleted>().Which.FinalText.Should().Be("Done.");
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_ProviderReportsMoreInputThanTheEstimate_CompactsOnTheReportedSize()
+    {
+        var store = new JsonAgentSessionStore(Path.Combine(_directory, "sessions"));
+        await store.SaveAsync(
+            "s1",
+            [
+                new(ChatRole.User, "first"),
+                new(ChatRole.Assistant, "one"),
+                new(ChatRole.User, "second"),
+                new(ChatRole.Assistant, "two")
+            ],
+            TestContext.Current.CancellationToken);
+        var read = Tool(AIFunctionFactory.Create(() => "ok", "files_read"), ToolRisk.Read);
+        var chat = new ScriptedChatClient(
+            [Call("c1", "files_read"), new UsageContent(new UsageDetails { InputTokenCount = 9000, OutputTokenCount = 10 })],
+            [new TextContent("Done.")])
+        {
+            Summary = "Goals: earlier work."
+        };
+        var runtime = CreateRuntime(chat, [read], store: store, contextTokenBudget: 8000);
+
+        var events = await CollectAsync(runtime, "s1", "third");
+
+        chat.SummaryRequests.Should().HaveCount(1, "the request after the first answer was reported at 9000 tokens, over the 8000 budget");
+        events.OfType<AgentContextCompacted>().Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_RateLimitWithRetryAfter_WaitsForThatLongCappedAtThirtySeconds()
+    {
+        var retryAfters = new[] { "7", "600" };
+        var delays = new List<TimeSpan>();
+        foreach (var retryAfter in retryAfters)
+        {
+            var chat = new ScriptedChatClient([Fail(new System.ClientModel.ClientResultException(new FakeResponse(429, retryAfter)))], [new TextContent("unreachable")]);
+            var runtime = CreateRuntime(chat, [], retryDelayMilliseconds: 5);
+            using var cancellation = new CancellationTokenSource();
+
+            await foreach (var agentEvent in runtime.RunTurnAsync("s" + retryAfter, "hi", cancellation.Token))
+            {
+                if (agentEvent is AgentModelRetryScheduled scheduled)
+                {
+                    delays.Add(scheduled.Delay);
+                    cancellation.Cancel();
+                }
+            }
+        }
+
+        delays.Should().Equal(TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(30));
+    }
+
+    private static IList<AIContent>[] LongTaskResponses(int rounds) =>
+        Enumerable.Range(1, rounds)
+            .Select(round => (IList<AIContent>)new List<AIContent> { Call($"c{round}", "files_read") })
+            .Append(new List<AIContent> { new TextContent("Done.") })
+            .ToArray();
+
+    private sealed class ThrowingToolProvider : IAgentToolProvider
+    {
+        public Task<IReadOnlyList<AgentToolDescriptor>> GetToolsAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("provider down");
+    }
+
+    private sealed class FakeResponse(int status, string retryAfter) : System.ClientModel.Primitives.PipelineResponse
+    {
+        private readonly System.ClientModel.Primitives.PipelineResponseHeaders _headers = new FakeHeaders(retryAfter);
+
+        public override int Status { get; } = status;
+
+        public override string ReasonPhrase => "Too Many Requests";
+
+        public override Stream? ContentStream { get; set; }
+
+        public override BinaryData Content { get; } = BinaryData.FromString("rate limited");
+
+        protected override System.ClientModel.Primitives.PipelineResponseHeaders HeadersCore => _headers;
+
+        public override BinaryData BufferContent(CancellationToken cancellationToken = default) => Content;
+
+        public override ValueTask<BinaryData> BufferContentAsync(CancellationToken cancellationToken = default) => new(Content);
+
+        public override void Dispose()
+        {
+        }
+    }
+
+    private sealed class FakeHeaders(string retryAfter) : System.ClientModel.Primitives.PipelineResponseHeaders
+    {
+        public override bool TryGetValue(string name, out string? value)
+        {
+            value = string.Equals(name, "Retry-After", StringComparison.OrdinalIgnoreCase) ? retryAfter : null;
+            return value is not null;
+        }
+
+        public override bool TryGetValues(string name, out IEnumerable<string>? values)
+        {
+            values = TryGetValue(name, out var value) ? [value!] : null;
+            return values is not null;
+        }
+
+        public override IEnumerator<KeyValuePair<string, string>> GetEnumerator()
+        {
+            yield return new KeyValuePair<string, string>("Retry-After", retryAfter);
+        }
+    }
+
     private static List<ChatMessage> ThreeLongTurns() =>
     [
         new(ChatRole.User, "first"),
@@ -986,9 +1166,15 @@ public sealed class AgentRuntimeTests : IDisposable
         int maxModelRetries = 3,
         int retryDelayMilliseconds = 5,
         int maxParallelToolCalls = 8,
-        IOptionsMonitor<AgentRuntimeOptions>? options = null)
+        IOptionsMonitor<AgentRuntimeOptions>? options = null,
+        IAgentToolProvider? extraProvider = null)
     {
         var services = new ServiceCollection();
+        if (extraProvider is not null)
+        {
+            services.AddScoped(_ => extraProvider);
+        }
+
         services.AddScoped<IAgentToolProvider>(_ => new StaticToolProvider(tools));
         foreach (var contributor in contributors ?? [])
         {

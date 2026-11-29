@@ -77,6 +77,53 @@ public sealed class AgentRuntimeSubagentTests : IDisposable
     }
 
     [Fact]
+    public async Task Task_TurnTotalsIncludeTheTokensOfEverySubagent()
+    {
+        var usage = (long input, long output) => new UsageContent(new UsageDetails { InputTokenCount = input, OutputTokenCount = output });
+        var chat = new RoutingChatClient(request => (IsSubagent(request), ToolResults(request).Count) switch
+        {
+            (false, 0) =>
+            [
+                Call("t1", "task", ("subagent_type", "explorer"), ("description", "A"), ("prompt", "a")),
+                Call("t2", "task", ("subagent_type", "explorer"), ("description", "B"), ("prompt", "b")),
+                usage(100, 10)
+            ],
+            (true, _) => [new TextContent("report"), usage(50, 5)],
+            _ => [new TextContent("Done."), usage(200, 20)]
+        });
+        var runtime = CreateRuntime(chat, [], new SubagentRunTracker(path: null));
+
+        var events = await CollectAsync(runtime, "s1", "go");
+
+        var completed = events.Last().Should().BeOfType<AgentTurnCompleted>().Subject;
+        completed.InputTokens.Should().Be(100 + 50 + 50 + 200);
+        completed.OutputTokens.Should().Be(10 + 5 + 5 + 20);
+        completed.ContextTokens.Should().Be(200, "the context size is the main agent's last request");
+    }
+
+    [Fact]
+    public async Task Task_ThirteenthSubagentInATurn_GetsTheLimitErrorAndTheTurnGoesOn()
+    {
+        var chat = new RoutingChatClient(request => (IsSubagent(request), ToolResults(request).Count) switch
+        {
+            (false, 0) => Enumerable.Range(1, 13)
+                .Select(i => Call("t" + i, "task", ("subagent_type", "explorer"), ("description", "Job " + i), ("prompt", "job " + i)))
+                .ToList(),
+            (true, _) => [new TextContent("report")],
+            _ => [new TextContent("Done.")]
+        });
+        var runtime = CreateRuntime(chat, [], new SubagentRunTracker(path: null));
+
+        var events = await CollectAsync(runtime, "s1", "go");
+
+        events.OfType<AgentSubagentStarted>().Should().HaveCount(12);
+        var refused = events.OfType<AgentToolCallCompleted>().Single(e => !e.Success);
+        refused.Summary.Should().Be("Error: the limit of 12 subagents per turn is reached. Do not start more subagents; finish with what you have.");
+        events.OfType<AgentToolCallCompleted>().Count(e => e.Success).Should().Be(12);
+        events.Last().Should().BeOfType<AgentTurnCompleted>().Which.FinalText.Should().Be("Done.");
+    }
+
+    [Fact]
     public async Task Task_GeneralSubagentAsksForApprovalThroughTheParentTurn()
     {
         var writes = 0;

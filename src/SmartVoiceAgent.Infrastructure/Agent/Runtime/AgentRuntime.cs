@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +29,16 @@ public sealed partial class AgentRuntime : IAgentRuntime
     private const string NotRunResult = "Not run: the turn was stopped before this call finished.";
 
     private static readonly TimeSpan MaxModelRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>The prefix the runtime puts on a tool result that reports a failure.</summary>
+    internal const string ToolErrorPrefix = "Error:";
+
+    // The built-in tools report failure as text: "Error: ...", "Error (status): ..." from skills, or
+    // "Error <doing something>: ..." when they catch an exception. A result that merely starts with the
+    // word, such as a file that begins "Error handling in C#", is not a failure.
+    private static readonly Regex ToolErrorPattern = new(
+        @"^Error(:| \(| (creating|listing|opening|in Explorer|reading|writing|deleting|copying|moving|checking|getting|searching|replacing|patching|controlling|closing|building)\b)",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private readonly Func<string?, IChatClient> _chatClientFactory;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -161,6 +172,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
 
             using var scope = _scopeFactory.CreateScope();
             var tools = await CollectToolsAsync(scope.ServiceProvider, cancellationToken);
+            var usage = new TurnUsage();
 
             history = (await _sessionStore.LoadAsync(sessionId, cancellationToken)).ToList();
             CloseDanglingToolCalls(history);
@@ -172,7 +184,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
             // The built-in task tool wins over a provider tool of the same name.
             tools.RemoveAll(tool => tool.Name == SubagentTaskFunction.ToolName);
             tools.Add(CreateSubagentTool(new SubagentTurn(
-                sessionId, session?.ModelId, chatClient, tools.ToList(), promptSections, events, limits)));
+                sessionId, session?.ModelId, chatClient, tools.ToList(), promptSections, events, limits, usage)));
             var toolsByName = tools.ToDictionary(tool => tool.Name, StringComparer.Ordinal);
             var systemPrompt = AgentSystemPrompt.Build(
                 _clock(),
@@ -180,7 +192,6 @@ public sealed partial class AgentRuntime : IAgentRuntime
                 _workspaceRoot(),
                 [SubagentGuidance, .. promptSections]);
             var toolTokens = AgentContextWindow.EstimateTokens(tools);
-            var usage = new TurnUsage();
 
             if (IsCompactCommand(userMessage))
             {
@@ -214,9 +225,10 @@ public sealed partial class AgentRuntime : IAgentRuntime
                 var modelMessages = await PrepareModelMessagesAsync(
                     sessionId, history, systemPrompt, toolTokens, chatClient, usage, events, limits, cancellationToken);
 
+                var requestMessageCount = history.Count;
                 var response = await GetModelResponseAsync(
                     sessionId, chatClient, modelMessages, chatOptions, events, cancellationToken);
-                usage.Add(response.Usage);
+                usage.Add(response.Usage, requestMessageCount);
                 history.AddRange(response.Messages);
 
                 var calls = response.Messages
@@ -274,7 +286,8 @@ public sealed partial class AgentRuntime : IAgentRuntime
 
     /// <summary>
     /// Streams one model response. A temporary failure (timeout, 429, 5xx, dropped stream) sends the same
-    /// request again after a growing wait, at most <see cref="AgentRuntimeOptions.MaxModelRetries"/> times;
+    /// request again after a growing wait (or the provider's Retry-After, at most 30 seconds), at most
+    /// <see cref="AgentRuntimeOptions.MaxModelRetries"/> times;
     /// any other failure ends the turn at once. Nothing from a failed attempt reaches the thread, and a
     /// Stop during the wait cancels the retry.
     /// </summary>
@@ -324,7 +337,9 @@ public sealed partial class AgentRuntime : IAgentRuntime
                         ex);
                 }
 
-                var delay = ModelRetryDelay(retry + 1, _options.CurrentValue.ModelRetryBaseDelayMilliseconds);
+                var delay = error.RetryAfter is { } requested && requested > TimeSpan.Zero
+                    ? (requested < MaxModelRetryDelay ? requested : MaxModelRetryDelay)
+                    : ModelRetryDelay(retry + 1, _options.CurrentValue.ModelRetryBaseDelayMilliseconds);
                 _logger.LogWarning(
                     ex,
                     "Model request failed in session {SessionId} ({Reason}); retry {Retry} of {MaxRetries} in {Delay} ms",
@@ -369,14 +384,29 @@ public sealed partial class AgentRuntime : IAgentRuntime
     {
         var budget = limits.ContextTokenBudget;
         var messages = AgentContextWindow.BuildModelMessages(systemPrompt, history, shortenOldToolResults: false);
-        if (budget <= 0 || toolTokens + AgentContextWindow.EstimateTokens(messages) <= budget)
+        if (budget <= 0)
+        {
+            return messages;
+        }
+
+        // The size the provider reported for the previous request plus what was added since can be larger
+        // than the character estimate; the larger one counts.
+        long estimate = toolTokens + AgentContextWindow.EstimateTokens(messages);
+        long reported = usage.BaselineInputTokens > 0
+            ? usage.BaselineInputTokens
+                + AgentContextWindow.EstimateTokens(history.Skip(Math.Min(usage.BaselineMessageCount, history.Count)))
+            : 0;
+        if (Math.Max(estimate, reported) <= budget)
         {
             return messages;
         }
 
         messages = AgentContextWindow.BuildModelMessages(systemPrompt, history, shortenOldToolResults: true);
-        if (toolTokens + AgentContextWindow.EstimateTokens(messages) <= budget)
+        var shortenedEstimate = toolTokens + (long)AgentContextWindow.EstimateTokens(messages);
+        var shortenedReported = reported - (estimate - shortenedEstimate);
+        if (Math.Max(shortenedEstimate, shortenedReported) <= budget || usage.SummaryFailed)
         {
+            // One failed summary call ends compaction attempts for this turn; shortened tool results are all we have.
             return messages;
         }
 
@@ -430,15 +460,18 @@ public sealed partial class AgentRuntime : IAgentRuntime
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Could not compact agent session {SessionId}", sessionId);
+            _logger.LogWarning(ex, "Could not compact agent session {SessionId}; not trying again this turn", sessionId);
+            usage.SummaryFailed = true;
             return false;
         }
 
         if (string.IsNullOrWhiteSpace(summary))
         {
+            usage.SummaryFailed = true;
             return false;
         }
 
+        usage.ResetBaseline();
         history.Insert(cut, AgentContextWindow.CreateSummaryMessage(summary));
         await _sessionStore.SaveAsync(sessionId, history, CancellationToken.None);
 
@@ -560,7 +593,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
     {
         if (!toolsByName.TryGetValue(call.Name, out var tool))
         {
-            var unknown = $"Error: there is no tool named '{call.Name}'.";
+            var unknown = $"{ToolErrorPrefix} there is no tool named '{call.Name}'.";
             await events.WriteAsync(
                 new AgentToolCallCompleted(sessionId, call.CallId, call.Name, false, unknown),
                 cancellationToken);
@@ -627,7 +660,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
                 ? await subagent.RunAsync(call.CallId, arguments, cancellationToken)
                 : await tool.Function.InvokeAsync(arguments, cancellationToken);
             resultText = StringifyResult(result);
-            success = !resultText.StartsWith("Error", StringComparison.OrdinalIgnoreCase);
+            success = !IsToolError(resultText);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -636,7 +669,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Tool {Tool} failed", tool.Name);
-            resultText = $"Error: {ex.Message}";
+            resultText = $"{ToolErrorPrefix} {ex.Message}";
             success = false;
         }
 
@@ -646,6 +679,10 @@ public sealed partial class AgentRuntime : IAgentRuntime
             cancellationToken);
         return new FunctionResultContent(call.CallId, resultText);
     }
+
+    /// <summary>Returns whether a tool result text reports a failure.</summary>
+    /// <param name="resultText">The text a tool returned.</param>
+    public static bool IsToolError(string resultText) => ToolErrorPattern.IsMatch(resultText);
 
     private async Task<ApprovalAnswer> WaitForApprovalAsync(
         string sessionId,
@@ -703,7 +740,7 @@ public sealed partial class AgentRuntime : IAgentRuntime
         return sections;
     }
 
-    private static async Task<List<AgentToolDescriptor>> CollectToolsAsync(
+    private async Task<List<AgentToolDescriptor>> CollectToolsAsync(
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
@@ -712,7 +749,18 @@ public sealed partial class AgentRuntime : IAgentRuntime
 
         foreach (var provider in services.GetServices<IAgentToolProvider>())
         {
-            foreach (var tool in await provider.GetToolsAsync(cancellationToken))
+            IReadOnlyList<AgentToolDescriptor> offered;
+            try
+            {
+                offered = await provider.GetToolsAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Tools from {Provider} failed; continuing without them", provider.GetType().Name);
+                continue;
+            }
+
+            foreach (var tool in offered)
             {
                 // The first provider to offer a name wins, so built-ins cannot be shadowed by plugins.
                 if (names.Add(tool.Name))
@@ -828,34 +876,85 @@ public sealed partial class AgentRuntime : IAgentRuntime
     private readonly record struct ApprovalAnswer(bool Approved, bool AlwaysAllow, string RequestId = "");
 
     /// <summary>The limits one turn runs with, read once when the turn starts and clamped to safe ranges.</summary>
-    private readonly record struct TurnLimits(int MaxIterations, int MaxToolResultCharacters, int ContextTokenBudget)
+    private readonly record struct TurnLimits(int MaxIterations, int MaxToolResultCharacters, int ContextTokenBudget, int MaxSubagentsPerTurn)
     {
         public static TurnLimits From(AgentRuntimeOptions options) => new(
             AgentRuntimeOptions.ClampMaxIterations(options.MaxIterations),
             AgentRuntimeOptions.ClampMaxToolResultCharacters(options.MaxToolResultCharacters),
-            AgentRuntimeOptions.ClampContextTokenBudget(options.ContextTokenBudget));
+            AgentRuntimeOptions.ClampContextTokenBudget(options.ContextTokenBudget),
+            AgentRuntimeOptions.ClampMaxSubagentsPerTurn(options.MaxSubagentsPerTurn));
     }
 
     /// <summary>A model request failed for good; the message is written for the user.</summary>
     private sealed class ModelRequestException(string message, Exception innerException)
         : Exception(message, innerException);
 
+    /// <summary>
+    /// What one turn (or one subagent run) keeps count of. Subagents run in parallel and add their totals
+    /// to the turn's, so the counters are updated atomically.
+    /// </summary>
     private sealed class TurnUsage
     {
-        public long InputTokens { get; private set; }
+        private long _inputTokens;
+        private long _outputTokens;
+        private int _subagentsStarted;
 
-        public long OutputTokens { get; private set; }
+        public long InputTokens => Interlocked.Read(ref _inputTokens);
+
+        public long OutputTokens => Interlocked.Read(ref _outputTokens);
 
         /// <summary>Gets the input size of the most recent model request that reported usage.</summary>
         public long LastInputTokens { get; private set; }
 
-        public void Add(UsageDetails? usage)
+        /// <summary>Gets the reported input size of the last request that still matches the thread, or 0.</summary>
+        public long BaselineInputTokens { get; private set; }
+
+        /// <summary>Gets how many thread messages that request carried; later messages were added since.</summary>
+        public int BaselineMessageCount { get; private set; }
+
+        /// <summary>Gets or sets whether a summary call failed in this turn, so none is tried again.</summary>
+        public bool SummaryFailed { get; set; }
+
+        public void Add(UsageDetails? usage, int requestMessageCount = 0)
         {
-            InputTokens += usage?.InputTokenCount ?? 0;
-            OutputTokens += usage?.OutputTokenCount ?? 0;
+            Interlocked.Add(ref _inputTokens, usage?.InputTokenCount ?? 0);
+            Interlocked.Add(ref _outputTokens, usage?.OutputTokenCount ?? 0);
             if (usage?.InputTokenCount is > 0 and var last)
             {
                 LastInputTokens = last;
+                if (requestMessageCount > 0)
+                {
+                    BaselineInputTokens = last;
+                    BaselineMessageCount = requestMessageCount;
+                }
+            }
+        }
+
+        /// <summary>Forgets the reported size after a compaction changed what the model sees.</summary>
+        public void ResetBaseline() => BaselineInputTokens = 0;
+
+        /// <summary>Adds the tokens a finished subagent used to this turn's totals.</summary>
+        public void AddSubagent(long inputTokens, long outputTokens)
+        {
+            Interlocked.Add(ref _inputTokens, inputTokens);
+            Interlocked.Add(ref _outputTokens, outputTokens);
+        }
+
+        /// <summary>Counts a subagent start unless the turn already started <paramref name="max"/>.</summary>
+        public bool TryStartSubagent(int max)
+        {
+            while (true)
+            {
+                var started = Volatile.Read(ref _subagentsStarted);
+                if (started >= max)
+                {
+                    return false;
+                }
+
+                if (Interlocked.CompareExchange(ref _subagentsStarted, started + 1, started) == started)
+                {
+                    return true;
+                }
             }
         }
     }

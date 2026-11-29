@@ -44,6 +44,12 @@ public sealed class AgentRuntimeOptions
     /// </summary>
     public int MaxParallelToolCalls { get; set; } = 8;
 
+    /// <summary>
+    /// Gets or sets how many subagents one turn may start. A <c>task</c> call past the limit gets an error
+    /// result telling the model to finish with what it has. 0 allows none.
+    /// </summary>
+    public int MaxSubagentsPerTurn { get; set; } = 12;
+
     /// <summary>Clamps a step limit to 1-200.</summary>
     /// <param name="value">The requested limit.</param>
     public static int ClampMaxIterations(int value) => Math.Clamp(value, 1, 200);
@@ -55,4 +61,8 @@ public sealed class AgentRuntimeOptions
     /// <summary>Clamps a context budget to 0 (compaction off) or 8000-1000000 tokens.</summary>
     /// <param name="value">The requested budget.</param>
     public static int ClampContextTokenBudget(int value) => value <= 0 ? 0 : Math.Clamp(value, 8000, 1000000);
+
+    /// <summary>Clamps a subagent limit to 0-100.</summary>
+    /// <param name="value">The requested limit.</param>
+    public static int ClampMaxSubagentsPerTurn(int value) => Math.Clamp(value, 0, 100);
 }
