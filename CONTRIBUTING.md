@@ -1,6 +1,6 @@
 # Contributing To Kam
 
-Kam is an early-stage local desktop agent. Contributions should keep that direction intact: reliable skill execution, clear diagnostics, safe automation, and a polished Avalonia UI.
+Kam is an early-stage local desktop agent. Contributions should keep that direction intact: a reliable tool-calling agent, clear diagnostics, safe automation, and a polished Avalonia UI.
 
 ## Development Baseline
 
@@ -37,7 +37,7 @@ Prefer concrete product-slice commits:
 
 ## Test Expectations
 
-- Runtime and skill changes need focused unit tests plus relevant smoke coverage.
+- Runtime, tool and skill changes need focused unit tests plus relevant smoke coverage.
 - UI changes need view-model tests, metadata tests, contrast checks, or XAML layout tests when practical.
 - Release tooling changes need script metadata tests and a local smoke run.
 - Security-sensitive changes need explicit negative tests.
@@ -45,7 +45,8 @@ Prefer concrete product-slice commits:
 ## Product Principles
 
 - Keep model-provider behavior explicit and observable.
-- Prefer skill-first execution over provider-specific tool/function calling.
+- Chat, voice and tasks run through one tool-calling agent loop (`IAgentRuntime`). Add capabilities as built-in skills (exposed through `SkillToolProvider`) or as tool sources such as MCP servers and plugins, not as provider-specific code paths.
+- Every tool call must pass `IToolPermissionService`; do not add a way to run a tool around it.
 - Preserve cross-platform boundaries even when Windows is the first production target.
 - Show readiness evidence in the UI instead of relying on logs alone.
 - Never expose API keys, bearer tokens, passwords, or private endpoints in user-visible diagnostics.

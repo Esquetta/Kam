@@ -3,7 +3,7 @@
 Kam is a local desktop automation agent. It can inspect files, run bounded shell commands, read desktop context, interact with application state, and call model providers. Security work therefore focuses on two principles:
 
 1. never expose secrets in logs, diagnostics, traces, or support reports;
-2. never let model output bypass deterministic skill policy, validation, and confirmation.
+2. never let model output bypass the deterministic tool permission rules, validation, and confirmation.
 
 ## Supported Versions
 
@@ -30,21 +30,20 @@ Remove API keys, bearer tokens, passwords, private endpoints, and local private 
 ### Secrets
 
 - API keys belong in the Settings UI, user secrets, or environment variables.
-- API keys must not be committed to `appsettings.json`, docs, screenshots, issue reports, planner traces, or execution history.
-- Runtime Diagnostics and Copy Report flows must redact API keys, bearer tokens, passwords, and provider credentials.
+- API keys must not be committed to `appsettings.json`, docs, screenshots, issue reports, traces, or execution history.
+- Diagnostics and Copy Report flows must redact API keys, bearer tokens, passwords, and provider credentials.
 
-### Skill Execution
+### Tool Execution
 
-Kam uses a skill-first runtime:
+Kam runs a tool-calling agent loop:
 
-- model output becomes a JSON skill plan;
-- the skill id must exist in the registry;
-- arguments are validated before execution;
-- policy checks run before high-risk actions;
-- confirmation is required where the skill policy demands it;
-- normalized results and execution history are recorded.
+- the model can only call tools the agent offers: built-in skills (exposed through `SkillToolProvider`), tools from MCP servers and plugins, Agent Skills, and the `task` tool for subagents;
+- every tool call passes `IToolPermissionService` before it runs: the permission mode (Ask, Auto-edit, Full auto), allow and deny rules (deny rules win), and the tool's risk level;
+- arguments are validated before execution, and tools from plugin MCP servers always ask;
+- calls that delegate to another agent (such as the Codex CLI) always ask and cannot be set to "Always allow";
+- results and execution history are recorded.
 
-Provider tool/function-calling behavior is not trusted as a safety boundary.
+The model's tool-calling output is not a safety boundary. Safety decisions are deterministic and made in Kam's code, not by asking the model.
 
 ### File And Workspace Access
 
@@ -55,47 +54,52 @@ Provider tool/function-calling behavior is not trusted as a safety boundary.
 
 ### Shell Execution
 
-- Shell skills are bounded by timeout, output length, working directory, and blocked-pattern policy.
-- Destructive command patterns are blocked by deterministic checks.
+- Shell tools are bounded by timeout, output length, working directory, and blocked-pattern policy.
+- Destructive command patterns are blocked by deterministic checks (`ShellCommandGuard`).
 - High-risk shell operations must not be replayable without a fresh confirmation path.
 
 ### Desktop Context
 
-- Window, accessibility, and screen-context skills are read-oriented unless an explicit action skill is invoked.
-- Desktop automation must keep user-visible evidence in Runtime Diagnostics or skill execution history.
-- Future browser-control integrations must follow the same bounded skill policy.
+- Window, accessibility, and screen-context tools are read-oriented unless an explicit action tool is invoked.
+- Desktop automation must keep user-visible evidence in Diagnostics or the execution history.
+- Future browser-control integrations must follow the same tool permission rules.
 
 ### Network And Provider Access
 
 - OpenAI-compatible provider endpoints are configured by the user.
 - Endpoint and key values are not shown in normal UI status text.
-- Web/page skills should block private-network and localhost access unless policy explicitly allows it.
+- Web fetch refuses addresses that resolve or redirect to the local network.
 
 ## Developer Checklist
 
-- [ ] Validate all skill arguments before execution.
+- [ ] Validate all tool arguments before execution.
 - [ ] Add negative tests for blocked or unsafe inputs.
 - [ ] Do not log API keys, bearer tokens, passwords, auth headers, or private endpoints.
 - [ ] Keep safety decisions deterministic; do not ask the model whether an action is safe.
-- [ ] Add or update smoke coverage for new production skills.
+- [ ] Give a new tool the right risk level; a tool that must not run beside others needs a risk other than Read or Network.
+- [ ] Add or update smoke coverage for new built-in skills.
 - [ ] Run `dotnet test Kam.sln --configuration Release`.
 - [ ] For release-facing changes, run `.\scripts\local-production-smoke.ps1 -Configuration Release -Runtime win-x64 -RequireAiConfig`.
 
 ## Useful Files
 
-- `src/SmartVoiceAgent.CrossCuttingConcerns/Security/SecurityUtilities.cs`
+- `src/SmartVoiceAgent.Infrastructure/Security/SecurityUtilities.cs`
+- `src/SmartVoiceAgent.Infrastructure/Agent/Runtime/ToolPermissionService.cs`
+- `src/SmartVoiceAgent.Infrastructure/Agent/Runtime/ToolPermissionRule.cs`
+- `src/SmartVoiceAgent.Infrastructure/Agent/Runtime/SkillToolProvider.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/Execution/SkillExecutionPipeline.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/Execution/SkillArgumentValidator.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/Policy/SkillRuntimePolicyOptions.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/Actions/SkillActionPermissionPolicy.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/BuiltIn/AgentTools/ShellSkillExecutor.cs`
+- `src/SmartVoiceAgent.Infrastructure/Skills/BuiltIn/AgentTools/ShellCommandGuard.cs`
 - `src/SmartVoiceAgent.Infrastructure/Skills/BuiltIn/AgentTools/FileSkillExecutor.cs`
 - `docs/production-live-readiness.md`
 - `docs/local-production-smoke.md`
 
 ## Current Release Security Focus
 
-- Redaction across logs, planner traces, execution history, and readiness reports.
-- Full smoke coverage for required built-in skills.
-- Deterministic planner parsing and skill validation.
-- Clear Runtime Diagnostics evidence for model, host, command-loop, and skill-health readiness.
+- Redaction across logs, traces, execution history, and readiness reports.
+- Smoke coverage for required built-in skills.
+- Deterministic permission rules and argument validation.
+- Clear Diagnostics evidence for model, tools, MCP servers, and skill-health readiness.

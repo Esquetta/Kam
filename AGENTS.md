@@ -25,10 +25,10 @@
 | **MCP** | ModelContextProtocol 1.4.0 |
 | **CQRS** | Cortex.Mediator 3.1.2 |
 | **Validation** | FluentValidation 12.1.1 |
-| **Audio** | NAudio 2.2.1, Whisper.net 1.9.0 (CPU and Vulkan runtimes) |
+| **Audio** | NAudio 2.3.0, Whisper.net 1.9.0 (CPU and Vulkan runtimes) |
 | **OCR** | Tesseract 5.2.0 |
 | **Logging** | Serilog 4.3 with a local file sink; MongoDB when configured |
-| **Testing** | xUnit 2.9.3, Moq 4.20.72, FluentAssertions 8.8.0 |
+| **Testing** | xUnit v3 (xunit.v3 3.2.2), Moq 4.20.72, FluentAssertions 7.2.0 (kept below 8, which needs a paid licence for commercial use) |
 | **Benchmarking** | BenchmarkDotNet 0.15.8 |
 
 ---
@@ -206,7 +206,7 @@ pwsh scripts/package-release.ps1 -Version 0.1.0
 ```
 
 ### Releases
-Pushing a `v*.*.*` tag runs `.github/workflows/release.yml`: tests, `scripts/package-release.ps1`, then a GitHub release whose notes are that version's section of `CHANGELOG.md` (0.x versions are marked pre-release). The app version is `<Version>` in `SmartVoiceAgent.Ui.csproj`; the script overrides it from the tag.
+Pushing a `v*.*.*` tag runs `.github/workflows/release.yml`: tests, `scripts/package-release.ps1`, then a GitHub release whose notes are that version's section of `CHANGELOG.md` (0.x versions are marked pre-release). The app version is `<Version>` in `SmartVoiceAgent.Ui.csproj`; the script overrides it from the tag. The workflow first fails when the tag differs from that `<Version>` or the tagged commit is not an ancestor of `origin/master`.
 
 ### Platform-Specific Notes
 - **UI Project**: Targets `win-x64` runtime identifier by default
@@ -280,19 +280,31 @@ dotnet user-secrets set "Mcpverse:TodoistApiKey" "your-todoist-key"
 ### Test Project Structure
 ```
 tests/SmartVoiceAgent.Tests/
+├── AgentHost/             # Console host command tests
 ├── Application/
+│   ├── DependencyInjection/
 │   ├── Handlers/          # Command handler tests
-│   └── Pipelines/         # Pipeline behavior tests
+│   ├── Pipelines/         # Pipeline behavior tests
+│   └── Validators/
+├── Core/                  # Models and security
 ├── Infrastructure/
+│   ├── Agent/             # Agent runtime, MCP, extensions, CLI agents
+│   ├── DependencyInjection/
 │   ├── Helpers/           # Helper class tests
-│   └── Services/          # Service tests
+│   ├── Security/
+│   ├── Services/          # Service tests
+│   └── Skills/
+├── Integration/           # Voice pipeline tests
+├── Mailing/
+├── ReleaseChecks/         # Workflow and script metadata tests
+├── Ui/                    # View models and XAML metadata tests
 └── SecurityUtilitiesTests.cs
 ```
 
 ### Testing Framework
-- **xUnit** for test framework
+- **xUnit v3** for test framework
 - **Moq** for mocking
-- **FluentAssertions** for assertions
+- **FluentAssertions 7.x** for assertions (do not upgrade to 8+: commercial licence)
 
 ### Running Tests
 ```bash
@@ -402,11 +414,10 @@ See `RESPONSIVE_DESIGN.md` for full details.
 - `README.md` - User-facing documentation
 - `SECURITY.md` - Security policy and vulnerability reporting
 - `RESPONSIVE_DESIGN.md` - UI responsive design documentation
-- `Test.html` - Concept design HTML file
 
 ---
 
-*Last Updated: 2026-11-25*
+*Last Updated: 2026-11-29*
 
 ## Current Project Status
 
@@ -443,7 +454,7 @@ See `RESPONSIVE_DESIGN.md` for full details.
 #### Dependency cleanup (October 2026)
 - **One AI stack**: AutoGen, Semantic Kernel, Microsoft.Agents.AI and AgentFrameworkToolkit are gone; the OpenAI-compatible client comes from `Microsoft.Extensions.AI.OpenAI`, referenced directly
 - **Removed dead code**: the legacy agents (`AgentFactory`, `AgentRegistry`, `SmartAgentOrchestrator`), intent detection services, `CommandHandlerService`, unused system CQRS commands and the Elasticsearch, Graylog, SQL Server, PostgreSQL and RabbitMQ log sinks
-- **Output**: `SatelliteResourceLanguages=en;tr` in the UI and console projects; the installer publishes ReadyToRun without single-file compression
+- **Output**: `SatelliteResourceLanguages=en;tr` in the UI and console projects; the release package publishes ReadyToRun without single-file compression
 
 #### UI Redesign (October 2026)
 - **Design system**: violet accent tokens (`Accent`, `AccentStrong`, `AccentSubtle`, `AccentOn`) in `Themes/Colors.*.axaml`, Lucide-style icon geometries (`Icon*`) and `MonoFontFamily` in `Themes/AppTheme.axaml`, shared control classes in `Themes/Controls.axaml` (`PrimaryAction`, `SecondaryAction`, `Pill`, `Card`, `PageTitle`, `SectionTitle`, `Overline`)
@@ -484,12 +495,11 @@ See `RESPONSIVE_DESIGN.md` for full details.
 
 ### Test Status
 ```
-Build: ✅ Success (CI runs on windows-2025)
-Tests: 1836 total; on Linux 13 fail because they assume Windows paths or tessdata
+Build: ✅ Success (CI runs on windows-2025-vs2026)
+Tests: some assume Windows paths or tessdata and fail on Linux
 Run locally on Linux: DOTNET_ROLL_FORWARD=Major dotnet test tests/SmartVoiceAgent.Tests -p:EnableWindowsTargeting=true
 ```
 
 ### Known Issues
-- One flaky timing-dependent test (`PerformanceBehavior_SlowRequest_LogsWarning`)
 - Function calling reliability depends on AI model (Claude 3.5 Sonnet recommended for 90%+ reliability)
 *Project Language: English (code and documentation)*
