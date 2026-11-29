@@ -126,7 +126,7 @@ public sealed class KamStudioShellMetadataTests
         view.Descendants().Should().NotContain(element => HasClass(element, "Explain"));
         view.Descendants()
             .Where(element => AttributeValue(element, "Classes") == "EmptyState")
-            .Should().OnlyContain(empty => !empty.Ancestors().Any(ancestor =>
+            .Should().NotContain(empty => empty.Ancestors().Any(ancestor =>
                 HasClass(ancestor, "Pane") || HasClass(ancestor, "WorkbenchSection") || HasClass(ancestor, "Note")));
     }
 

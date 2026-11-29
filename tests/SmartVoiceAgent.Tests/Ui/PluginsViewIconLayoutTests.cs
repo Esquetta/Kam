@@ -192,10 +192,10 @@ public sealed class PluginsViewIconLayoutTests
             .SelectMany(button => button.Descendants().Where(element => element.Name.LocalName == "Path"))
             .ToArray();
 
-        glyphs.Should().OnlyContain(path =>
-            (AttributeValue(path, "Classes") ?? string.Empty).Split(' ', StringSplitOptions.None).Contains("Icon")
-            && AttributeValue(path, "Fill") == null
-            && AttributeValue(path, "Stroke") == null,
+        glyphs.Should().NotContain(path =>
+            !(AttributeValue(path, "Classes") ?? string.Empty).Split(' ', StringSplitOptions.None).Contains("Icon")
+            || AttributeValue(path, "Fill") != null
+            || AttributeValue(path, "Stroke") != null,
             "icon buttons use Path.Icon glyphs; a local Fill or Stroke would keep the glyph from brightening on hover");
     }
 

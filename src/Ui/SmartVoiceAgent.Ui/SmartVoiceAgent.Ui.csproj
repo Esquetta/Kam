@@ -18,7 +18,7 @@
     <AssemblyDescription>AI Workstation Assistant</AssemblyDescription>
     <AssemblyCompany>Kam</AssemblyCompany>
     <Product>Kam</Product>
-    <Version>0.1.0</Version>
+    <Version>0.3.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

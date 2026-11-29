@@ -1,60 +1,48 @@
-# Production Live Readiness
+# Live Readiness
 
-This is the current local-production checklist for turning Kam into a usable workstation agent.
+What Kam needs before a hands-on test on a workstation, and how to check it.
 
-## Required Core
+## Required
 
-Kam needs one working planner model profile. Configure it from Settings > AI Runtime, then press Test Connection.
+Kam needs one working model. Open Settings > AI Runtime, pick a provider and a model, add the key, and press Test Connection.
 
-Recommended starting options:
+Starting options:
 
-- OpenAI: API key, provider OpenAI, model selected from the live catalog.
-- OpenRouter: API key, provider OpenRouter, model selected from the live catalog.
-- Ollama: no cloud API key, local Ollama server running at `http://localhost:11434/v1`.
+- OpenAI, OpenRouter, Anthropic or DeepSeek: API key and a model from the live list.
+- Ollama: no key; a local server at `http://localhost:11434/v1`.
+- Any OpenAI-compatible endpoint.
 
-For a production-style local smoke without the UI, the equivalent configuration keys are:
+For the headless smoke (`scripts/local-production-smoke.ps1 -RequireAiConfig`) the same model can come from configuration keys instead of the UI:
 
 - `AIService:Provider`
 - `AIService:ApiKey`
 - `AIService:ModelId`
-- `AIService:Endpoint`
+- `AIService:Endpoint` (the script also accepts `AIService:EndPoint`)
 
-The smoke gate also accepts the legacy spelling `AIService:EndPoint`.
+The script reads these from `dotnet user-secrets` or environment variables (`AIService__ApiKey`), or from the enabled command-mode ("planner") profile in the settings file at `%LocalAppData%\SmartVoiceAgent\settings.json`.
 
-## Recommended Core Add-Ons
+## Optional
 
-- Chat / skill execution model: optional, but recommended for imported skills and richer task execution.
-- Todoist MCP token: optional, needed only for Todoist task operations.
-- HuggingFace API key: optional, needed only if cloud STT / language detection is preferred over local Whisper or Ollama.
+- Todoist MCP token: only for Todoist task operations.
+- HuggingFace API key: only if you prefer cloud speech-to-text over local Whisper.
+- SMTP email and Twilio credentials: only for sending email or SMS.
+- Google Custom Search key and search engine id (Integrations > Web search): only if you want Google instead of the keyless DuckDuckGo/Bing search.
 
-## Optional Integrations
+## Local live gate
 
-- SMTP email credentials: optional, only needed for email sending.
-- Twilio credentials: optional, only needed for SMS sending.
-- Google Custom Search key and search engine id: optional, only needed for the legacy Google-backed web research service.
-
-## Local Live Gate
-
-Run:
+Run from the repository root:
 
 ```powershell
-.\scripts\local-production-smoke.ps1 -Configuration Release -Runtime win-x64 -RequireAiConfig -ReleaseCandidate rc-local-20260503
+.\scripts\local-production-smoke.ps1 -Configuration Release -Runtime win-x64 -RequireAiConfig -ReleaseCandidate rc-local-<date>
 ```
 
-Then launch and manually verify:
+See [local-production-smoke.md](local-production-smoke.md) for what it checks and its options. Then launch the published app and check:
 
-- The generated `artifacts/local-production-smoke/<timestamp>/summary.md` records the release candidate id, git commit, tracked worktree state, skill-smoke summary path, command-smoke summary path, and published `SmartVoiceAgent.Ui.exe` path.
-- The generated `command-smoke.md` shows the headless `list applications` command completed through the planner-backed command runtime.
-- Settings > AI Runtime Test Connection shows a successful live model catalog check.
-- Runtime Diagnostics > Refresh shows Core AI as ready and Planner Live Connection as verified.
-- Runtime Diagnostics > Run Skill Smoke reports all smoke evals passing.
-- Skill Smoke includes bounded file/workspace/web, active-window, window-list, and accessibility-tree checks.
-- A simple command produces a planner trace and a normalized skill result. The headless command smoke covers this before launch; repeat it manually in the UI as the final interaction check.
-- Runtime Diagnostics > Local Runtime shows the latest Planner Trace and Skill Result as ready after that command.
-- Runtime Diagnostics > Command Loop summary card shows Ready after the same command.
-- Runtime Diagnostics > Live Production Test shows `READY_FOR_LIVE_TEST`. If it shows `NEEDS_ACTION`, follow the next action shown in that panel.
-- Runtime Diagnostics > Copy Report produces a secrets-free readiness report for support/debugging.
-- Skills page evals run and report health.
+- `artifacts/local-production-smoke/<timestamp>/summary.md` lists the release candidate id, git commit, tracked worktree state, the smoke report paths and the published `SmartVoiceAgent.Ui.exe`.
+- `command-smoke.md` shows the headless `list applications` command completed through the command runtime.
+- Settings > AI Runtime > Test Connection reports a successful check.
+- Diagnostics shows the Model, Tools, MCP servers and Voice cards as ready. Under "Details for troubleshooting", the live test checklist reads "Ready for a live test"; if it reads "Needs action", follow the action it names.
+- Diagnostics > Run Skill Smoke reports every smoke eval passing.
+- Diagnostics > Copy Report produces a report without API keys or endpoint values.
+- A simple request in a task ("list my applications") finishes, and any approval it needs appears in the task or on Needs you.
 - Optional integrations are tested only when their credentials are intentionally configured.
-
-Before tagging, complete `docs/release-candidate-checklist.md` and keep the generated smoke summary path with the candidate evidence.
