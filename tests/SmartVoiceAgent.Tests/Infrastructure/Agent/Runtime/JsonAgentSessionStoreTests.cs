@@ -18,6 +18,21 @@ public sealed class JsonAgentSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveAsync_AfterTheThreadWasDeleted_DoesNotBringTheFileBack()
+    {
+        var store = new JsonAgentSessionStore(_directory);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await store.SaveAsync("gone", [new(ChatRole.User, "hello")], cancellationToken);
+
+        await store.DeleteAsync("gone", cancellationToken);
+        await store.SaveAsync("gone", [new(ChatRole.User, "hello"), new(ChatRole.Assistant, "late save from a running turn")], cancellationToken);
+
+        File.Exists(Path.Combine(_directory, "gone.json")).Should().BeFalse();
+        (await store.LoadAsync("gone", cancellationToken)).Should().BeEmpty();
+        (await store.ListAsync(cancellationToken)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task SaveAndLoad_RoundTripsTextAndToolContent()
     {
         var store = new JsonAgentSessionStore(_directory);
@@ -218,10 +233,9 @@ public sealed class JsonAgentSessionStoreTests : IDisposable
         await store.SetModelAsync("d1", "model-a", cancellationToken);
 
         await store.DeleteAsync("d1", cancellationToken);
-        await store.SaveAsync("d1", [new ChatMessage(ChatRole.User, "again")], cancellationToken);
 
-        var summary = (await store.GetSummaryAsync("d1", cancellationToken))!;
-        summary.Title.Should().Be("again");
-        summary.ModelId.Should().BeNull();
+        // A deleted thread stays deleted (see SaveAsync_AfterTheThreadWasDeleted_...), so nothing of it is left.
+        (await store.GetSummaryAsync("d1", cancellationToken)).Should().BeNull();
+        (await new JsonAgentSessionStore(_directory).GetSummaryAsync("d1", cancellationToken)).Should().BeNull();
     }
 }

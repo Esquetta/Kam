@@ -41,6 +41,31 @@ public sealed class ModelErrorClassifierTests
         error.IsTransient.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("5", 5)]
+    [InlineData(" 2.5 ", 2.5)]
+    [InlineData("Wed, 21 Oct 2026 07:28:00 GMT", 90)]
+    public void ParseRetryAfter_ReadsSecondsOrAnHttpDate(string value, double expectedSeconds)
+    {
+        var now = new DateTimeOffset(2026, 10, 21, 7, 26, 30, TimeSpan.Zero);
+
+        ModelErrorClassifier.ParseRetryAfter(value, now).Should().Be(TimeSpan.FromSeconds(expectedSeconds));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("-3")]
+    [InlineData("soon")]
+    [InlineData("Wed, 21 Oct 2026 07:20:00 GMT")]
+    public void ParseRetryAfter_NothingUsable_ReturnsNull(string? value)
+    {
+        var now = new DateTimeOffset(2026, 10, 21, 7, 26, 30, TimeSpan.Zero);
+
+        ModelErrorClassifier.ParseRetryAfter(value, now).Should().BeNull();
+    }
+
     [Fact]
     public void Classify_StatusOnAnInnerException_IsFound()
     {
