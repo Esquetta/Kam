@@ -40,26 +40,37 @@ public sealed class GitHubApplicationUpdateService : IApplicationUpdateService
     {
         try
         {
+            // A 0.x build is itself a pre-release, so its updates are pre-releases too.
+            var includePrerelease = _options.IncludePrerelease || IsPrereleaseVersion(CurrentVersion);
+
             using var request = new HttpRequestMessage(HttpMethod.Get, _options.GetLatestReleaseUri());
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var response = await _httpClient.SendAsync(request, cancellationToken);
+            GitHubRelease? release;
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                return ApplicationUpdateCheckResult.Failed(
-                    CurrentVersion,
-                    $"No published GitHub release was found for {_options.GetRepositorySlug()}.");
+                // GitHub's "latest" skips pre-releases; while every release is one, read the list instead.
+                release = includePrerelease ? await GetNewestReleaseAsync(cancellationToken) : null;
+                if (release is null)
+                {
+                    return ApplicationUpdateCheckResult.Failed(
+                        CurrentVersion,
+                        $"No published GitHub release was found for {_options.GetRepositorySlug()}.");
+                }
             }
-
-            if (!response.IsSuccessStatusCode)
+            else if (!response.IsSuccessStatusCode)
             {
                 return ApplicationUpdateCheckResult.Failed(
                     CurrentVersion,
                     $"GitHub release check failed with HTTP {(int)response.StatusCode}.");
             }
+            else
+            {
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                release = await JsonSerializer.DeserializeAsync<GitHubRelease>(stream, JsonOptions, cancellationToken);
+            }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            var release = await JsonSerializer.DeserializeAsync<GitHubRelease>(stream, JsonOptions, cancellationToken);
             if (release is null || string.IsNullOrWhiteSpace(release.TagName))
             {
                 return ApplicationUpdateCheckResult.Failed(
@@ -67,7 +78,7 @@ public sealed class GitHubApplicationUpdateService : IApplicationUpdateService
                     "GitHub release metadata did not include a version tag.");
             }
 
-            if (release.Prerelease && !_options.IncludePrerelease)
+            if (release.Prerelease && !includePrerelease)
             {
                 return ApplicationUpdateCheckResult.Failed(
                     CurrentVersion,
@@ -416,6 +427,27 @@ public sealed class GitHubApplicationUpdateService : IApplicationUpdateService
             "Kam",
             "Updates");
     }
+
+    private async Task<GitHubRelease?> GetNewestReleaseAsync(CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, _options.GetReleaseListUri());
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        var releases = await JsonSerializer.DeserializeAsync<List<GitHubRelease>>(stream, JsonOptions, cancellationToken);
+
+        // The list is newest first and does not include drafts for anonymous requests.
+        return releases?.FirstOrDefault(release => !string.IsNullOrWhiteSpace(release.TagName));
+    }
+
+    private static bool IsPrereleaseVersion(string version) =>
+        Version.TryParse(NormalizeVersion(version), out var parsed) && parsed.Major == 0;
 
     private static bool IsNewerVersion(string latestVersion, string currentVersion)
     {

@@ -23,6 +23,13 @@ public sealed class ApplicationUpdateOptions
         return new Uri($"https://api.github.com/repos/{owner}/{repository}/releases/latest");
     }
 
+    public Uri GetReleaseListUri()
+    {
+        var owner = string.IsNullOrWhiteSpace(Owner) ? "Esquetta" : Owner.Trim();
+        var repository = string.IsNullOrWhiteSpace(Repository) ? "Kam" : Repository.Trim();
+        return new Uri($"https://api.github.com/repos/{owner}/{repository}/releases?per_page=10");
+    }
+
     public string GetRepositorySlug()
     {
         var owner = string.IsNullOrWhiteSpace(Owner) ? "Esquetta" : Owner.Trim();
