@@ -18,6 +18,8 @@
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.8" />
     <PackageReference Include="MailKit" Version="4.16.0" />
     <PackageReference Include="MimeKit" Version="4.16.0" />
+    <!-- MimeKit asks for 8.0.1, which has a known vulnerability (GHSA-846f-f764-76mx). -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <PackageReference Include="Handlebars.Net" Version="2.1.6" />
     <PackageReference Include="System.Drawing.Common" Version="10.0.8" />
   </ItemGroup>

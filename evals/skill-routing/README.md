@@ -18,7 +18,7 @@ This eval sends the same requests through both paths and checks whether the mode
 
 ## Results, 2026-11-24
 
-Four OpenAI models, one run each. Full table, every miss and the raw attempts: [`results/2026-11-24`](results/2026-11-24/summary.md).
+Four OpenAI models, one run each. The raw attempts and per-miss summaries are not committed; the tables here are the published numbers.
 
 | Model | Mode | Right skill | Right skill + args | First call right | Model calls | Median ms | Input tokens |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,7 +47,7 @@ The two fixes from the first run:
 - The clipboard skills now have descriptions that mention *pano*.
 - Skill arguments can list allowed values. They reach the tool schema as `enum` and the planner prompt as "one of", and the validator enforces them. `system.device.control` now lists its devices and actions.
 
-The same four models, one run each: [`results/2026-11-24-fixes`](results/2026-11-24-fixes/summary.md).
+The same four models, one run each.
 
 | Model | Mode | Right skill + args before | after | First call right after |
 | --- | --- | ---: | ---: | ---: |
@@ -66,7 +66,7 @@ The same four models, one run each: [`results/2026-11-24-fixes`](results/2026-11
 
 ## After the approval prompt change
 
-The agent system prompt now says: when the user asked for a risky action, make the call; Kam's approval settings decide whether the user confirms it, so don't ask in the reply first. Only tool mode was rerun, since the JSON planner does not use this prompt: [`results/2026-11-24-approval`](results/2026-11-24-approval/summary.md).
+The agent system prompt now says: when the user asked for a risky action, make the call; Kam's approval settings decide whether the user confirms it, so don't ask in the reply first. Only tool mode was rerun, since the JSON planner does not use this prompt.
 
 | Model | Right skill + args before | after | First call right before | after |
 | --- | ---: | ---: | ---: | ---: |

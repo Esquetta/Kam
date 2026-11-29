@@ -1,3 +1,5 @@
+using System.ClientModel;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Anthropic.Exceptions;
@@ -38,7 +40,8 @@ public enum ModelErrorKind
 /// <param name="StatusCode">The HTTP status, when the provider returned one.</param>
 /// <param name="Reason">Short cause for logs and retry events, such as "rate limited (HTTP 429)".</param>
 /// <param name="UserMessage">What to tell the user when the turn fails on this error.</param>
-public sealed record ModelError(ModelErrorKind Kind, int? StatusCode, string Reason, string UserMessage)
+/// <param name="RetryAfter">How long the provider asked to wait before trying again (Retry-After), when it said.</param>
+public sealed record ModelError(ModelErrorKind Kind, int? StatusCode, string Reason, string UserMessage, TimeSpan? RetryAfter = null)
 {
     /// <summary>Gets whether sending the same request again can succeed.</summary>
     public bool IsTransient => Kind == ModelErrorKind.Transient;
@@ -85,6 +88,7 @@ public static class ModelErrorClassifier
         var errorType = chain.OfType<AnthropicServiceException>().Select(error => error.ErrorType).FirstOrDefault(type => type is not null);
         var text = string.Join('\n', chain.Select(error => error.Message));
         var detail = Detail(exception.Message);
+        var retryAfter = chain.Select(TryGetRetryAfter).FirstOrDefault(wait => wait is not null);
 
         if (status is null or 400 or 413 or 422 && (status == 413 || ContainsAny(text, ContextTooLongHints)))
         {
@@ -130,7 +134,7 @@ public static class ModelErrorClassifier
                 429 => "rate limited",
                 _ => "provider error"
             };
-            return Transient(status, WithStatus(cause, status));
+            return Transient(status, WithStatus(cause, status), retryAfter);
         }
 
         if (status is not null || errorType == ErrorType.InvalidRequestError)
@@ -145,7 +149,7 @@ public static class ModelErrorClassifier
         if (errorType is not null)
         {
             // What is left are the provider's own temporary errors: rate limit, timeout, overloaded, API error.
-            return Transient(null, errorType == ErrorType.RateLimitError ? "rate limited" : "provider error");
+            return Transient(null, errorType == ErrorType.RateLimitError ? "rate limited" : "provider error", retryAfter);
         }
 
         if (chain.Any(error => error is TimeoutException or OperationCanceledException))
@@ -161,8 +165,46 @@ public static class ModelErrorClassifier
         return new ModelError(ModelErrorKind.Unknown, null, "unexpected error", SecretRedactor.Redact(exception.Message));
     }
 
-    private static ModelError Transient(int? status, string reason) =>
-        new(ModelErrorKind.Transient, status, reason, reason);
+    private static ModelError Transient(int? status, string reason, TimeSpan? retryAfter = null) =>
+        new(ModelErrorKind.Transient, status, reason, reason, retryAfter);
+
+    /// <summary>
+    /// Reads the Retry-After header from the exception types that carry the response: the OpenAI-compatible
+    /// client's <see cref="ClientResultException"/>. The Anthropic client's exceptions and
+    /// <see cref="HttpRequestException"/> expose no headers, so they never report a wait.
+    /// </summary>
+    private static TimeSpan? TryGetRetryAfter(Exception exception) =>
+        exception is ClientResultException failure
+        && failure.GetRawResponse()?.Headers.TryGetValue("Retry-After", out var value) == true
+            ? ParseRetryAfter(value, DateTimeOffset.UtcNow)
+            : null;
+
+    /// <summary>
+    /// Parses a Retry-After value: a number of seconds, or an HTTP date. Returns null when it is neither
+    /// or not in the future.
+    /// </summary>
+    /// <param name="value">The header value.</param>
+    /// <param name="now">The current time, for the HTTP date form.</param>
+    public static TimeSpan? ParseRetryAfter(string? value, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        TimeSpan? wait = null;
+        if (double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            && double.IsFinite(seconds))
+        {
+            wait = TimeSpan.FromSeconds(Math.Min(seconds, TimeSpan.MaxValue.TotalSeconds / 2));
+        }
+        else if (DateTimeOffset.TryParse(value.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
+        {
+            wait = date - now;
+        }
+
+        return wait > TimeSpan.Zero ? wait : null;
+    }
 
     private static IEnumerable<Exception> Chain(Exception exception)
     {

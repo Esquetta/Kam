@@ -45,5 +45,12 @@
   "Shell.Toast.Thread": "In \"{0}\"",
   "Shell.Toast.ThreadWithOthers": "In \"{0}\" · {1} more waiting",
   "Shell.Toast.Later": "Later",
-  "Shell.Toast.Review": "Review"
+  "Shell.Toast.Review": "Review",
+
+  "Shell.Notice.Dismiss": "Dismiss",
+  "Shell.Notice.Error": "Something went wrong. Kam kept running; details are in the log.",
+  "Shell.Notice.TrayHint": "Kam is still running in the tray. Use the tray icon to open it or quit.",
+  "Shell.Notice.UpdateAvailable": "Kam {0} is available.",
+  "Shell.Notice.OpenDiagnostics": "Open Diagnostics",
+  "Shell.Status.HostToggleFailed": "Could not change command mode: {0}"
 }

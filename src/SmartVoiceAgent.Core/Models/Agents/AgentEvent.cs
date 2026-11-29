@@ -77,7 +77,8 @@ public sealed record AgentModelRetryScheduled(
 /// <summary>
 /// The turn ended with a final answer. <paramref name="ContextTokens"/> is the input size of the
 /// turn's last model request, as the provider reported it: how full the context was at the end.
-/// 0 when the provider reported no usage.
+/// 0 when the provider reported no usage. <paramref name="InputTokens"/> and <paramref name="OutputTokens"/>
+/// are the turn's totals and include the tokens of every subagent the turn started.
 /// </summary>
 public sealed record AgentTurnCompleted(
     string SessionId,

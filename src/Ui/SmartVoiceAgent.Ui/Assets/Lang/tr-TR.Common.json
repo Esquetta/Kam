@@ -39,5 +39,12 @@
   "Common.Default": "Varsayılan",
   "Common.None": "Yok",
   "Common.Error": "Hata",
-  "Common.MoreInfo": "Daha fazla bilgi"
+  "Common.MoreInfo": "Daha fazla bilgi",
+  "Common.Ok": "Tamam",
+  "Common.Error.Critical": "Kritik hata",
+  "Common.Error.Unexpected": "Beklenmeyen bir hata oluştu ve uygulamanın kapanması gerekebilir.",
+  "Common.Error.Details": "Hata ayrıntıları:",
+  "Common.Error.LoggedTo": "Ayrıntılar şuraya kaydedildi: {0}",
+  "Common.Error.Copy": "Hatayı kopyala",
+  "Common.Error.OpenLogs": "Günlükleri aç"
 }

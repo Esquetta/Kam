@@ -99,6 +99,42 @@ public sealed class GitHubApplicationUpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckForUpdatesAsync_OnPrereleaseBuild_FindsANewerPrerelease()
+    {
+        // GitHub's "latest" answers 404 while every release is a pre-release.
+        var service = CreateService(
+            new StaticHttpMessageHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/releases/latest", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : JsonResponse("""
+                    [
+                      {
+                        "tag_name": "v0.3.0",
+                        "name": "Kam 0.3.0",
+                        "html_url": "https://github.com/Esquetta/Kam/releases/tag/v0.3.0",
+                        "published_at": "2026-11-29T12:00:00Z",
+                        "prerelease": true,
+                        "assets": []
+                      },
+                      {
+                        "tag_name": "v0.2.0",
+                        "name": "Kam 0.2.0",
+                        "html_url": "https://github.com/Esquetta/Kam/releases/tag/v0.2.0",
+                        "published_at": "2026-11-25T12:00:00Z",
+                        "prerelease": true,
+                        "assets": []
+                      }
+                    ]
+                    """)),
+            currentVersion: "0.2.0");
+
+        var result = await service.CheckForUpdatesAsync();
+
+        result.Success.Should().BeTrue();
+        result.IsUpdateAvailable.Should().BeTrue();
+        result.LatestVersion.Should().Be("0.3.0");
+    }
+
+    [Fact]
     public async Task DownloadLatestAsync_StoresInstallerPayloadInConfiguredDirectory()
     {
         var payload = Encoding.UTF8.GetBytes("installer-bytes");
@@ -255,11 +291,11 @@ public sealed class GitHubApplicationUpdateServiceTests : IDisposable
         File.Exists(result.FilePath!).Should().BeFalse();
     }
 
-    private GitHubApplicationUpdateService CreateService(HttpMessageHandler handler)
+    private GitHubApplicationUpdateService CreateService(HttpMessageHandler handler, string currentVersion = "1.0.0")
     {
         return new GitHubApplicationUpdateService(
             new HttpClient(handler),
-            new FakeApplicationVersionProvider("1.0.0"),
+            new FakeApplicationVersionProvider(currentVersion),
             Options.Create(new ApplicationUpdateOptions
             {
                 Owner = "Esquetta",

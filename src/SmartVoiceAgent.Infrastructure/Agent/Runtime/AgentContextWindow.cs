@@ -17,6 +17,9 @@ public static class AgentContextWindow
     /// <summary>Tool results kept in full, counted from the newest, when older ones are shortened.</summary>
     public const int RecentToolResultsKeptInFull = 4;
 
+    /// <summary>Tool rounds of the current turn a compaction inside that turn leaves as they are.</summary>
+    public const int KeptToolRounds = 2;
+
     private const int ShortenedToolResultCharacters = 400;
     private const int TranscriptToolResultCharacters = 1500;
     private static readonly JsonSerializerOptions CompactJson = new(AIJsonUtilities.DefaultOptions) { WriteIndented = false };
@@ -81,6 +84,16 @@ public static class AgentContextWindow
         var start = FindActiveStart(history);
         var system = start > 0 ? $"{systemPrompt}\n\n{history[start - 1].Text}" : systemPrompt;
         var messages = new List<ChatMessage>(history.Count - start + 1) { new(ChatRole.System, system) };
+
+        // A summary made inside a turn leaves the model with tool rounds only; show the request they answer.
+        if (start > 0 && start < history.Count && history[start].Role != ChatRole.User)
+        {
+            var request = history.Take(start - 1).LastOrDefault(message => message.Role == ChatRole.User);
+            if (request is not null)
+            {
+                messages.Add(request);
+            }
+        }
 
         var keepInFull = shortenOldToolResults
             ? new HashSet<FunctionResultContent>(
@@ -155,6 +168,11 @@ public static class AgentContextWindow
     /// </summary>
     /// <param name="history">The saved thread.</param>
     /// <param name="keepUserTurns">How many of the newest user turns stay as they are; 0 summarizes everything.</param>
+    /// <remarks>
+    /// When the newest user turn is the only one left (a long agentic task), the cut falls inside it instead:
+    /// at the start of one of its last <see cref="KeptToolRounds"/> tool rounds. The cut never separates an assistant
+    /// message with tool calls from the tool results that answer it, and the user's request stays visible to the model.
+    /// </remarks>
     public static int? FindCompactionCut(IReadOnlyList<ChatMessage> history, int keepUserTurns)
     {
         var start = FindActiveStart(history);
@@ -174,12 +192,48 @@ public static class AgentContextWindow
 
         if (userTurns.Count < keepUserTurns)
         {
-            return null;
+            return keepUserTurns == 1 ? FindCutInsideTurn(history, start) : null;
         }
 
         var cut = userTurns[^keepUserTurns];
-        return cut > start ? cut : null;
+        if (cut > start)
+        {
+            return cut;
+        }
+
+        return keepUserTurns == 1 ? FindCutInsideTurn(history, start) : null;
     }
+
+    /// <summary>
+    /// Finds a cut inside the newest user turn: the start of its <see cref="KeptToolRounds"/>-th newest tool round.
+    /// A round starts at an assistant message with tool calls that does not follow another one, so the calls and
+    /// their results stay together. Returns <c>null</c> when the turn has no more rounds than are kept.
+    /// </summary>
+    private static int? FindCutInsideTurn(IReadOnlyList<ChatMessage> history, int start)
+    {
+        var lastUser = -1;
+        for (var index = history.Count - 1; index >= 0 && lastUser < 0; index--)
+        {
+            if (history[index].Role == ChatRole.User)
+            {
+                lastUser = index;
+            }
+        }
+
+        var rounds = new List<int>();
+        for (var index = Math.Max(start, lastUser + 1); index < history.Count; index++)
+        {
+            if (HasToolCalls(history[index]) && (index == 0 || !HasToolCalls(history[index - 1])))
+            {
+                rounds.Add(index);
+            }
+        }
+
+        return rounds.Count > KeptToolRounds ? rounds[^KeptToolRounds] : null;
+    }
+
+    private static bool HasToolCalls(ChatMessage message) =>
+        message.Role == ChatRole.Assistant && message.Contents.OfType<FunctionCallContent>().Any();
 
     /// <summary>
     /// Writes the part of the thread being compacted as plain text for the summary call, newest content kept

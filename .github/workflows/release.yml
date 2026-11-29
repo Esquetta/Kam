@@ -13,6 +13,34 @@ jobs:
 
     steps:
     - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
+    - name: Verify tag matches the app version
+      shell: pwsh
+      run: |
+        $tagVersion = "${{ github.ref_name }}".TrimStart('v')
+        $csproj = Get-Content src/Ui/SmartVoiceAgent.Ui/SmartVoiceAgent.Ui.csproj -Raw
+        $match = [regex]::Match($csproj, '<Version>([^<]+)</Version>')
+        if (-not $match.Success) {
+          throw "No <Version> found in SmartVoiceAgent.Ui.csproj."
+        }
+        $csprojVersion = $match.Groups[1].Value.Trim()
+        if ($csprojVersion -ne $tagVersion) {
+          throw "Tag version $tagVersion differs from <Version> $csprojVersion in SmartVoiceAgent.Ui.csproj."
+        }
+
+    - name: Verify the tagged commit is on master
+      shell: pwsh
+      run: |
+        git fetch origin master
+        if ($LASTEXITCODE -ne 0) {
+          throw "Could not fetch origin/master."
+        }
+        git merge-base --is-ancestor "${{ github.sha }}" origin/master
+        if ($LASTEXITCODE -ne 0) {
+          throw "Tagged commit ${{ github.sha }} is not an ancestor of origin/master."
+        }
 
     - name: Setup .NET 9
       uses: actions/setup-dotnet@v5

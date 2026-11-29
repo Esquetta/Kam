@@ -26,7 +26,7 @@ The [skill routing eval](../skill-routing/README.md) checks one decision. This e
 
 ## Results, 2026-11-24
 
-Four OpenAI models, one run each, before the fix below: [`results/2026-11-24-before`](results/2026-11-24-before/summary.md).
+Four OpenAI models, one run each, before the fix below. Run logs are not committed (`evals/*/results/` is ignored); the tables here are the published numbers.
 
 | Model | Passed | EN | TR | Avg tool calls | Median s | Avg input tokens | English tasks answered in Turkish |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -46,7 +46,7 @@ What failed:
 
 The file, app and web-research tools now return English. Failure messages start with `Error:` so Kam still tells failures from successes. The web research summary prompt no longer forces Turkish; it answers in the language of the topic.
 
-Rerun on the two cheaper models only, one run each: [`results/2026-11-24`](results/2026-11-24/summary.md).
+Rerun on the two cheaper models only, one run each.
 
 | Model | Passed before | after | English tasks answered in Turkish before | after |
 | --- | ---: | ---: | ---: | ---: |

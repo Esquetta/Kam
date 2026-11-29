@@ -39,5 +39,12 @@
   "Common.Default": "Default",
   "Common.None": "None",
   "Common.Error": "Error",
-  "Common.MoreInfo": "More info"
+  "Common.MoreInfo": "More info",
+  "Common.Ok": "OK",
+  "Common.Error.Critical": "Critical Error",
+  "Common.Error.Unexpected": "An unexpected error occurred and the application may need to close.",
+  "Common.Error.Details": "Error Details:",
+  "Common.Error.LoggedTo": "Details logged to: {0}",
+  "Common.Error.Copy": "Copy Error",
+  "Common.Error.OpenLogs": "Open Logs"
 }

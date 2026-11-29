@@ -763,14 +763,29 @@ namespace SmartVoiceAgent.Ui.ViewModels
                 return;
             }
 
-            
-            if (_hostControl.IsRunning)
+            try
             {
-                await _hostControl.StopAsync();
+                if (_hostControl.IsRunning)
+                {
+                    await _hostControl.StopAsync();
+                }
+                else
+                {
+                    await _hostControl.StartAsync();
+                }
+
+                if (_hostFailureReason is not null)
+                {
+                    _hostFailureReason = null;
+                    UpdateStatusProperties();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                await _hostControl.StartAsync();
+                UiLog.Error(ex, "Could not toggle the command loop");
+                _hostFailureReason = Loc.Format("Shell.Status.HostToggleFailed", ex.Message);
+                UpdateStatusProperties();
+                AddLog($"Command loop toggle failed: {ex.Message}");
             }
         }
 
@@ -847,77 +862,14 @@ namespace SmartVoiceAgent.Ui.ViewModels
             return viewModel;
         }
 
-        private PluginsViewModel CreatePluginsViewModel()
-        {
-            if (_skillHealthService is not null
-                && _skillEvalHarness is not null
-                && _skillEvalCaseCatalog is not null
-                && _skillPolicyManager is not null
-                && _skillImportService is not null
-                && _skillTestService is not null)
-            {
-                return new PluginsViewModel(
-                    _skillHealthService,
-                    _skillEvalHarness,
-                    _skillEvalCaseCatalog,
-                    _skillPolicyManager,
-                    _skillImportService,
-                    _skillTestService);
-            }
-
-            if (_skillHealthService is not null
-                && _skillEvalHarness is not null
-                && _skillEvalCaseCatalog is not null
-                && _skillPolicyManager is not null)
-            {
-                return new PluginsViewModel(
-                    _skillHealthService,
-                    _skillEvalHarness,
-                    _skillEvalCaseCatalog,
-                    _skillPolicyManager);
-            }
-
-            if (_skillHealthService is not null
-                && _skillEvalHarness is not null
-                && _skillEvalCaseCatalog is not null
-                && _skillImportService is not null)
-            {
-                return new PluginsViewModel(
-                    _skillHealthService,
-                    _skillEvalHarness,
-                    _skillEvalCaseCatalog,
-                    _skillImportService);
-            }
-
-            if (_skillHealthService is not null
-                && _skillEvalHarness is not null
-                && _skillEvalCaseCatalog is not null)
-            {
-                return new PluginsViewModel(
-                    _skillHealthService,
-                    _skillEvalHarness,
-                    _skillEvalCaseCatalog);
-            }
-
-            if (_skillHealthService is not null && _skillPolicyManager is not null)
-            {
-                return new PluginsViewModel(_skillHealthService, _skillPolicyManager);
-            }
-
-            if (_skillHealthService is not null && _skillImportService is not null)
-            {
-                return new PluginsViewModel(_skillHealthService, _skillImportService);
-            }
-
-            if (_skillHealthService is not null && _skillTestService is not null)
-            {
-                return new PluginsViewModel(_skillHealthService, _skillTestService);
-            }
-
-            return _skillHealthService is null
-                ? new PluginsViewModel()
-                : new PluginsViewModel(_skillHealthService);
-        }
+        private PluginsViewModel CreatePluginsViewModel() =>
+            new(
+                _skillHealthService,
+                _skillEvalHarness,
+                _skillEvalCaseCatalog,
+                _skillPolicyManager,
+                _skillImportService,
+                _skillTestService);
 
         /* ========================= */
         /* THEME */

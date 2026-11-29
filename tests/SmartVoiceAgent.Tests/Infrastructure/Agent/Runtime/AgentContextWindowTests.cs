@@ -25,6 +25,80 @@ public sealed class AgentContextWindowTests
     }
 
     [Fact]
+    public void FindCompactionCut_OnlyTurnIsTheCurrentOne_CutsInsideItAtAToolRoundStart()
+    {
+        List<ChatMessage> history = [new(ChatRole.User, "do the big task")];
+        for (var round = 1; round <= 4; round++)
+        {
+            history.Add(Round(round));
+            history.Add(Results(round));
+        }
+
+        var cut = AgentContextWindow.FindCompactionCut(history, 1);
+
+        cut.Should().Be(5, "the last two rounds stay; the cut is the start of the third from the end");
+        history[cut!.Value].Role.Should().Be(ChatRole.Assistant);
+        history[cut.Value].Contents.OfType<FunctionCallContent>().Should().NotBeEmpty();
+        AgentContextWindow.FindCompactionCut(history, 2).Should().BeNull("keeping two user turns is impossible with one");
+    }
+
+    [Fact]
+    public void FindCompactionCut_InsideTheTurn_NeverSeparatesCallsFromTheirResults()
+    {
+        // One response with two assistant messages that both call tools, answered by one tool message.
+        List<ChatMessage> history =
+        [
+            new(ChatRole.User, "go"),
+            Round(1),
+            Results(1),
+            Round(2),
+            Round(3),
+            Results(2, 3),
+            Round(4),
+            Results(4),
+            Round(5),
+            Results(5)
+        ];
+
+        var cut = AgentContextWindow.FindCompactionCut(history, 1);
+
+        cut.Should().Be(6);
+        var kept = history.Skip(cut!.Value).ToList();
+        kept.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Select(c => c.CallId)
+            .Should().BeEquivalentTo(kept.SelectMany(m => m.Contents).OfType<FunctionResultContent>().Select(r => r.CallId));
+
+        // With only those paired messages as rounds, the first message pair is not split either.
+        history.RemoveRange(6, 4);
+        AgentContextWindow.FindCompactionCut(history, 1).Should().BeNull("two rounds are kept and nothing is left to summarize");
+    }
+
+    [Fact]
+    public void BuildModelMessages_AfterASummaryInsideTheTurn_StillShowsTheUsersRequest()
+    {
+        List<ChatMessage> history =
+        [
+            new(ChatRole.User, "do the big task"),
+            Round(1),
+            Results(1),
+            AgentContextWindow.CreateSummaryMessage("Round 1 read a.txt."),
+            Round(2),
+            Results(2)
+        ];
+
+        var messages = AgentContextWindow.BuildModelMessages("You are Kam.", history, shortenOldToolResults: false);
+
+        messages.Select(m => m.Role).Should().Equal(ChatRole.System, ChatRole.User, ChatRole.Assistant, ChatRole.Tool);
+        messages[0].Text.Should().Contain("Round 1 read a.txt.");
+        messages[1].Text.Should().Be("do the big task");
+    }
+
+    private static ChatMessage Round(int round) =>
+        new(ChatRole.Assistant, [new FunctionCallContent("c" + round, "files_read")]);
+
+    private static ChatMessage Results(params int[] rounds) =>
+        new(ChatRole.Tool, rounds.Select(round => (AIContent)new FunctionResultContent("c" + round, "result " + round)).ToList());
+
+    [Fact]
     public void FindCompactionCut_StartsAfterTheNewestSummary()
     {
         List<ChatMessage> history =

@@ -22,8 +22,22 @@ jobs:
       run: dotnet restore Kam.sln
 
     - name: Audit vulnerable NuGet packages
-      run: dotnet list Kam.sln package --vulnerable --include-transitive
-    
+      shell: pwsh
+      run: |
+        $output = dotnet list Kam.sln package --vulnerable --include-transitive 2>&1 | ForEach-Object { $_.ToString() }
+        $exitCode = $LASTEXITCODE
+        $output | ForEach-Object { Write-Host $_ }
+        if ($exitCode -ne 0) {
+          Write-Host "dotnet list package failed with exit code $exitCode."
+          exit 1
+        }
+        # Vulnerable package rows look like: "   > Package   Requested   Resolved   Severity   Advisory URL".
+        $findings = @($output | Where-Object { $_ -match '^\s*>\s.*\s(High|Critical)\s' })
+        if ($findings.Count -gt 0) {
+          Write-Host "Found $($findings.Count) High or Critical vulnerable package reference(s)."
+          exit 1
+        }
+
     - name: Build
       run: dotnet build Kam.sln --configuration Release --no-restore
     
@@ -67,9 +81,6 @@ jobs:
     - name: Restore dependencies
       run: dotnet restore Kam.sln
 
-    - name: Audit vulnerable NuGet packages
-      run: dotnet list Kam.sln package --vulnerable --include-transitive
-    
     - name: Run security analysis
       shell: pwsh
       run: |

@@ -266,10 +266,20 @@ namespace SmartVoiceAgent.Ui.Views
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _tasksView?.FocusPrompt());
         }
 
-        private void MainWindow_Closed(object? sender, CancelEventArgs e)
+        /// <summary>Raised after the user's own close (X, Alt+F4) hid the window to the tray.</summary>
+        public event EventHandler? HiddenToTray;
+
+        private void MainWindow_Closed(object? sender, WindowClosingEventArgs e)
         {
+            // Application and OS shutdown, and closes made in code, must close the window or Kam cannot exit.
+            if (!WindowCloseDecision.ShouldHideToTray(e.CloseReason, e.IsProgrammatic))
+            {
+                return;
+            }
+
             e.Cancel = true;
             this.Hide();
+            HiddenToTray?.Invoke(this, EventArgs.Empty);
         }
 
         /// <summary>Opens a new task on the Tasks page and focuses its composer, for Ctrl+N and the rail's New task.</summary>

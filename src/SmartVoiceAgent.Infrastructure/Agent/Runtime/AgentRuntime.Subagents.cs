@@ -44,7 +44,8 @@ public sealed partial class AgentRuntime
         IReadOnlyList<AgentToolDescriptor> Tools,
         IReadOnlyList<string> PromptSections,
         ChannelWriter<AgentEvent> Events,
-        TurnLimits Limits);
+        TurnLimits Limits,
+        TurnUsage Usage);
 
     private AgentToolDescriptor CreateSubagentTool(SubagentTurn turn) =>
         new(
@@ -70,6 +71,11 @@ public sealed partial class AgentRuntime
         if (string.IsNullOrWhiteSpace(prompt))
         {
             return "Error: the prompt is empty. Give the subagent a complete brief.";
+        }
+
+        if (!turn.Usage.TryStartSubagent(turn.Limits.MaxSubagentsPerTurn))
+        {
+            return $"{ToolErrorPrefix} the limit of {turn.Limits.MaxSubagentsPerTurn} subagents per turn is reached. Do not start more subagents; finish with what you have.";
         }
 
         var description = SubagentTaskFunction.ReadString(arguments, "description")?.Trim();
@@ -142,6 +148,7 @@ public sealed partial class AgentRuntime
         {
             childEvents.Writer.TryComplete();
             await pump;
+            turn.Usage.AddSubagent(usage.InputTokens, usage.OutputTokens);
             var completedAt = _clock();
             var finalStatus = status;
             var finalError = error;

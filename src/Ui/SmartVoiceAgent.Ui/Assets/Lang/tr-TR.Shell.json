@@ -45,5 +45,12 @@
   "Shell.Toast.Thread": "\"{0}\" sohbetinde",
   "Shell.Toast.ThreadWithOthers": "\"{0}\" sohbetinde · {1} onay daha bekliyor",
   "Shell.Toast.Later": "Sonra",
-  "Shell.Toast.Review": "İncele"
+  "Shell.Toast.Review": "İncele",
+
+  "Shell.Notice.Dismiss": "Kapat",
+  "Shell.Notice.Error": "Bir şeyler ters gitti. Kam çalışmaya devam ediyor; ayrıntılar günlükte.",
+  "Shell.Notice.TrayHint": "Kam hâlâ sistem tepsisinde çalışıyor. Açmak veya çıkmak için tepsi simgesini kullanabilirsiniz.",
+  "Shell.Notice.UpdateAvailable": "Kam {0} sürümü çıktı.",
+  "Shell.Notice.OpenDiagnostics": "Tanılamayı aç",
+  "Shell.Status.HostToggleFailed": "Komut modu değiştirilemedi: {0}"
 }

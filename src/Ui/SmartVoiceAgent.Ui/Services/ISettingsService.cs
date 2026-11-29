@@ -243,6 +243,16 @@ public interface ISettingsService
     bool? RailManageCollapsed { get; set; }
 
     /// <summary>
+    /// Gets or sets whether the one-time "Kam is still running in the tray" notice was shown.
+    /// </summary>
+    bool TrayHintShown { get; set; }
+
+    /// <summary>
+    /// Gets or sets when the quiet startup update check last ran (UTC); null until it has run.
+    /// </summary>
+    DateTime? LastUpdateCheckUtc { get; set; }
+
+    /// <summary>
     /// Gets or sets the wake phrase, such as <c>Hey Kam</c>.
     /// </summary>
     string WakeWord { get; set; }

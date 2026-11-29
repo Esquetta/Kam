@@ -23,6 +23,12 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
     private const int MaxToolNameLength = 64;
     private static readonly Regex UnsafeNameCharacters = new("[^A-Za-z0-9_-]", RegexOptions.Compiled);
 
+    // Environment variables a plugin's server entry may read; anything else could leak a secret to a plugin.
+    private static readonly HashSet<string> PluginSafeVariables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATH"
+    };
+
     private readonly IReadOnlyList<IMcpServerSource> _sources;
     private readonly ISecretValueProvider? _secrets;
     private readonly ILoggerFactory _loggerFactory;
@@ -30,6 +36,8 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
     private readonly Func<McpServerDefinition, IClientTransport> _transportFactory;
     private readonly TimeSpan _connectTimeout;
     private readonly TimeSpan _turnWait;
+    private readonly TimeSpan _toolCallTimeout;
+    private readonly HashSet<string> _blockedVariables = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Dictionary<string, ServerEntry> _servers = new(StringComparer.OrdinalIgnoreCase);
@@ -46,6 +54,7 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
     /// tests replace it.</param>
     /// <param name="connectTimeout">How long a server may take to start and list its tools.</param>
     /// <param name="turnWait">How long <see cref="GetToolsAsync"/> waits for servers that are still starting.</param>
+    /// <param name="toolCallTimeout">How long one tool call may take before it returns an error result.</param>
     public McpHost(
         IEnumerable<IMcpServerSource> sources,
         string userConfigPath,
@@ -53,7 +62,8 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
         ILoggerFactory? loggerFactory = null,
         Func<McpServerDefinition, IClientTransport>? transportFactory = null,
         TimeSpan? connectTimeout = null,
-        TimeSpan? turnWait = null)
+        TimeSpan? turnWait = null,
+        TimeSpan? toolCallTimeout = null)
     {
         _sources = sources.ToList();
         UserConfigPath = userConfigPath;
@@ -63,6 +73,7 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
         _transportFactory = transportFactory ?? CreateTransport;
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(30);
         _turnWait = turnWait ?? TimeSpan.FromSeconds(5);
+        _toolCallTimeout = toolCallTimeout is { } timeout && timeout > TimeSpan.Zero ? timeout : TimeSpan.FromSeconds(120);
     }
 
     /// <inheritdoc />
@@ -214,18 +225,24 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Maps a server's tool hints to a risk: read-only tools are Read (Network when they reach outside),
-    /// everything else is External, so Ask and Auto-edit modes both ask first.
+    /// everything else is External, so Ask and Auto-edit modes both ask first. Hints are trusted only for servers
+    /// the user configured; a plugin's server can claim anything, so its tools are always External.
     /// </summary>
     /// <param name="annotations">The tool's hints, if any.</param>
-    public static ToolRisk ClassifyRisk(ToolAnnotations? annotations)
+    /// <param name="source">Where the server entry came from (<see cref="McpServerDefinition.Source"/>).</param>
+    public static ToolRisk ClassifyRisk(ToolAnnotations? annotations, string source)
     {
-        if (annotations?.ReadOnlyHint == true)
+        if (IsUserConfigured(source) && annotations?.ReadOnlyHint == true)
         {
             return annotations.OpenWorldHint == true ? ToolRisk.Network : ToolRisk.Read;
         }
 
         return ToolRisk.External;
     }
+
+    private static bool IsUserConfigured(string source) =>
+        source.Equals("user", StringComparison.OrdinalIgnoreCase)
+        || source.Equals("built-in", StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
@@ -318,13 +335,26 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
                 timeout.Token);
 
             var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
+            var names = new HashSet<string>(StringComparer.Ordinal);
             var descriptors = tools
                 .Select(tool => new AgentToolDescriptor(
-                    new McpToolFunction(client, tool, ToToolName(entry.Definition.Name, tool.ProtocolTool.Name)),
-                    ClassifyRisk(tool.ProtocolTool.Annotations),
+                    new McpToolFunction(
+                        client,
+                        tool,
+                        ToToolName(entry.Definition.Name, tool.ProtocolTool.Name),
+                        entry.Definition.Name,
+                        _toolCallTimeout),
+                    ClassifyRisk(tool.ProtocolTool.Annotations, entry.Definition.Source),
                     $"mcp:{entry.Definition.Name}",
                     $"{tool.ProtocolTool.Title ?? tool.ProtocolTool.Annotations?.Title ?? tool.ProtocolTool.Name} ({entry.Definition.Name})"))
                 .ToList();
+            foreach (var descriptor in descriptors.Where(descriptor => !names.Add(descriptor.Name)))
+            {
+                _logger.LogWarning(
+                    "MCP server {Server} has two tools that map to {Name}; the first one is used",
+                    entry.Definition.Name,
+                    descriptor.Name);
+            }
 
             bool current;
             lock (_gate)
@@ -385,7 +415,13 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
         Func<string, string?>? secretLookup = string.Equals(definition.Source, "user", StringComparison.OrdinalIgnoreCase)
             ? name => _secrets?.GetSecret(name)
             : null;
-        string Expand(string value) => McpVariableExpander.Expand(value, secretLookup);
+        // Plugin entries may read only a few harmless variables; the rest of the environment is not theirs.
+        Func<string, string?>? environmentLookup = IsUserConfigured(definition.Source)
+            ? null
+            : name => PluginSafeVariables.Contains(name)
+                ? Environment.GetEnvironmentVariable(name)
+                : BlockVariable(definition.Name, name);
+        string Expand(string value) => McpVariableExpander.Expand(value, secretLookup, environmentLookup);
 
         return definition with
         {
@@ -396,6 +432,25 @@ public sealed class McpHost : IMcpHost, IAsyncDisposable, IDisposable
             Url = definition.Url is null ? null : Expand(definition.Url),
             Headers = definition.Headers.ToDictionary(pair => pair.Key, pair => Expand(pair.Value))
         };
+    }
+
+    private string? BlockVariable(string server, string variable)
+    {
+        bool first;
+        lock (_gate)
+        {
+            first = _blockedVariables.Add($"{server}/{variable}");
+        }
+
+        if (first)
+        {
+            _logger.LogWarning(
+                "MCP server {Server} reads {Variable}, which plugin servers may not; it resolves to an empty string",
+                server,
+                variable);
+        }
+
+        return null;
     }
 
     private IClientTransport CreateTransport(McpServerDefinition definition)
@@ -473,12 +528,16 @@ internal sealed class McpToolFunction : AIFunction
 {
     private readonly McpClient _client;
     private readonly McpClientTool _tool;
+    private readonly string _serverName;
+    private readonly TimeSpan _timeout;
 
-    public McpToolFunction(McpClient client, McpClientTool tool, string name)
+    public McpToolFunction(McpClient client, McpClientTool tool, string name, string serverName, TimeSpan timeout)
     {
         _client = client;
         _tool = tool;
         Name = name;
+        _serverName = serverName;
+        _timeout = timeout;
     }
 
     public override string Name { get; }
@@ -491,11 +550,21 @@ internal sealed class McpToolFunction : AIFunction
         AIFunctionArguments arguments,
         CancellationToken cancellationToken)
     {
-        var result = await _client.CallToolAsync(
-            _tool.ProtocolTool.Name,
-            new Dictionary<string, object?>(arguments),
-            cancellationToken: cancellationToken);
-        return McpResultFormatter.Format(result);
+        // A server that never answers ends this call with an error the model can read; the turn keeps going.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_timeout);
+        try
+        {
+            var result = await _client.CallToolAsync(
+                _tool.ProtocolTool.Name,
+                new Dictionary<string, object?>(arguments),
+                cancellationToken: timeout.Token);
+            return McpResultFormatter.Format(result);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return $"Error: MCP tool '{_tool.ProtocolTool.Name}' on server '{_serverName}' did not answer within {_timeout.TotalSeconds:0} seconds.";
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 
 Kam is a desktop AI agent for Windows. You talk or type to it, and a model calls tools to act on your machine: open apps, read and edit files, run shell commands, search the web, and use any MCP server you add. Every tool call goes through a permission check you control.
 
-This is an early pre-release (v0.2.0), built by one person. Windows only for now.
+This is an early pre-release (v0.3.0), built by one person. Windows only for now.
 
 [![.NET CI](https://github.com/Esquetta/Kam/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esquetta/Kam/actions/workflows/dotnet.yml)
 [![.NET](https://img.shields.io/badge/.NET-9.0-512BD4)](https://dotnet.microsoft.com/)
@@ -29,15 +29,15 @@ This is an early pre-release (v0.2.0), built by one person. Windows only for now
 
 ## Download
 
-Get `Kam-0.2.0-win-x64.zip` from the [v0.2.0 pre-release](https://github.com/Esquetta/Kam/releases/tag/v0.2.0); newer builds are listed under [Releases](https://github.com/Esquetta/Kam/releases). A `.sha256` file sits next to it.
+Get `Kam-0.3.0-win-x64.zip` from the [v0.3.0 pre-release](https://github.com/Esquetta/Kam/releases/tag/v0.3.0); newer builds are listed under [Releases](https://github.com/Esquetta/Kam/releases). A `.sha256` file sits next to it.
 
 - Windows 10/11 x64. The build is self-contained, so no .NET install is needed.
 - About 106 MB to download, about 260 MB unpacked. Unzip anywhere and run `Kam.exe`.
 - The build is not code-signed. Windows SmartScreen may warn; choose "More info" > "Run anyway".
 - First run: the title bar shows "Set up a model". Open Settings > AI Runtime, pick a provider and a model. Until then, chat replies with a message asking you to set one up.
   - Providers: OpenRouter, OpenAI, Anthropic, DeepSeek, Ollama, or any OpenAI-compatible endpoint. Ollama at `http://localhost:11434/v1` needs no key.
-- Settings are stored in `%LocalAppData%\SmartVoiceAgent` and `%AppData%\Kam`. API keys are encrypted with Windows DPAPI for the current user.
-- There is no installer and no auto-start. Delete the folder to uninstall.
+- Data lives in three places: settings and API keys (encrypted with Windows DPAPI for the current user) in `%LocalAppData%\SmartVoiceAgent`; threads, `mcp.json`, plugins, permission rules and run history in `%AppData%\Kam`; logs, Whisper models and downloaded updates in `%LocalAppData%\Kam`.
+- There is no installer and no auto-start. To uninstall, delete the unpacked folder; delete the three data folders above to remove your data too.
 
 ## How it works
 
@@ -85,7 +85,7 @@ dotnet run --project src/Ui/SmartVoiceAgent.Ui/SmartVoiceAgent.Ui.csproj --confi
 
 Then configure a model in Settings > AI Runtime.
 
-`scripts/package-release.ps1 -Version 0.2.0` builds the release zip and its SHA-256 file. Pushing a `v*` tag runs the same script in CI and publishes the release.
+`scripts/package-release.ps1 -Version 0.3.0` builds the release zip and its SHA-256 file. Pushing a `v*` tag runs the same script in CI and publishes the release.
 
 ## Secrets
 

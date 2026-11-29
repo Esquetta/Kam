@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartVoiceAgent.Core.Interfaces;
 using SmartVoiceAgent.Core.Models.Agents;
@@ -19,14 +20,16 @@ public sealed class ToolPermissionService : IToolPermissionService
 
     private readonly object _gate = new();
     private readonly string _filePath;
+    private readonly ILogger? _logger;
     private PermissionState _state;
 
     /// <summary>
     /// Creates the service with the default file location.
     /// </summary>
     /// <param name="options">Runtime options; supplies the default mode when nothing is saved yet.</param>
-    public ToolPermissionService(IOptions<AgentRuntimeOptions> options)
-        : this(DefaultPath(), options.Value.ApprovalMode)
+    /// <param name="logger">Logger for unreadable files and rules that do not parse.</param>
+    public ToolPermissionService(IOptions<AgentRuntimeOptions> options, ILogger<ToolPermissionService>? logger = null)
+        : this(DefaultPath(), options.Value.ApprovalMode, logger)
     {
     }
 
@@ -35,9 +38,11 @@ public sealed class ToolPermissionService : IToolPermissionService
     /// </summary>
     /// <param name="filePath">Where rules are saved.</param>
     /// <param name="defaultMode">Mode used when the file does not exist.</param>
-    public ToolPermissionService(string filePath, ApprovalMode defaultMode = ApprovalMode.Ask)
+    /// <param name="logger">Logger for unreadable files and rules that do not parse.</param>
+    public ToolPermissionService(string filePath, ApprovalMode defaultMode = ApprovalMode.Ask, ILogger? logger = null)
     {
         _filePath = filePath;
+        _logger = logger;
         _state = Load(filePath) ?? new PermissionState { Mode = defaultMode };
     }
 
@@ -167,7 +172,18 @@ public sealed class ToolPermissionService : IToolPermissionService
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_state, JsonOptions));
+            // Write beside the file and swap it in, so a crash never leaves half a file.
+            var temp = $"{_filePath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(_state, JsonOptions));
+                File.Move(temp, _filePath, overwrite: true);
+            }
+            catch
+            {
+                File.Delete(temp);
+                throw;
+            }
         }
         catch (IOException)
         {
@@ -178,7 +194,7 @@ public sealed class ToolPermissionService : IToolPermissionService
         }
     }
 
-    private static PermissionState? Load(string filePath)
+    private PermissionState? Load(string filePath)
     {
         try
         {
@@ -195,11 +211,36 @@ public sealed class ToolPermissionService : IToolPermissionService
 
             state.AllowedTools = new HashSet<string>(state.AllowedTools ?? [], StringComparer.Ordinal);
             state.DeniedTools = new HashSet<string>(state.DeniedTools ?? [], StringComparer.Ordinal);
+            foreach (var rule in state.DeniedTools.Concat(state.AllowedTools).Where(rule => ToolPermissionRule.TryParse(rule) is null))
+            {
+                // An unparsable deny rule blocks nothing, so say so instead of dropping it quietly.
+                _logger?.LogWarning("Permission rule '{Rule}' in {Path} is not valid and is ignored", rule, filePath);
+            }
+
             return state;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (JsonException ex)
+        {
+            KeepCorruptFile(filePath, ex);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    private void KeepCorruptFile(string filePath, Exception error)
+    {
+        // The next save would overwrite the file, so keep what the user had.
+        try
+        {
+            File.Copy(filePath, filePath + ".corrupt", overwrite: true);
+            _logger?.LogWarning(error, "Could not read {Path}; kept a copy as {Copy} and started with defaults", filePath, filePath + ".corrupt");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Could not read {Path} and could not keep a copy", filePath);
         }
     }
 
