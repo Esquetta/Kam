@@ -915,9 +915,10 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
                     Refresh();
                 });
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Without titles the tasks show as untitled.
+                UiLog.Error(ex, "Graphs: could not read the task titles");
             }
         }
 

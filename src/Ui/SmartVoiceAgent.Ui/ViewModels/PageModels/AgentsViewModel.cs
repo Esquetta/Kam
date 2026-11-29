@@ -141,8 +141,9 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
                 {
                     return _runs?.List(50) ?? [];
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
+                    UiLog.Error(ex, "Agents: could not read the role-agent runs");
                     return [];
                 }
             });
@@ -188,8 +189,9 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
             {
                 return await Task.Run(() => _cliAgents.DetectAsync()).ConfigureAwait(false);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                UiLog.Error(ex, "Agents: could not detect the coding CLIs");
                 return [];
             }
         }

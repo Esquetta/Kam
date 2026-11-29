@@ -294,6 +294,18 @@ public class JsonSettingsService : ISettingsService, IDisposable
         set => SetProperty(nameof(RailBuildCollapsed), value, v => _data.RailBuildCollapsed = v);
     }
 
+    public bool TrayHintShown
+    {
+        get => _data.TrayHintShown;
+        set => SetProperty(nameof(TrayHintShown), value, v => _data.TrayHintShown = v);
+    }
+
+    public DateTime? LastUpdateCheckUtc
+    {
+        get => _data.LastUpdateCheckUtc;
+        set => SetProperty(nameof(LastUpdateCheckUtc), value, v => _data.LastUpdateCheckUtc = v);
+    }
+
     public bool? RailManageCollapsed
     {
         get => _data.RailManageCollapsed;
@@ -501,6 +513,8 @@ public class JsonSettingsService : ISettingsService, IDisposable
             nameof(RailWidth) => (T?)(object?)PaneWidths.ClampRail(_data.RailWidth),
             nameof(RailBuildCollapsed) => (T?)(object?)_data.RailBuildCollapsed,
             nameof(RailManageCollapsed) => (T?)(object?)_data.RailManageCollapsed,
+            nameof(TrayHintShown) => (T?)(object?)_data.TrayHintShown,
+            nameof(LastUpdateCheckUtc) => (T?)(object?)_data.LastUpdateCheckUtc,
             nameof(TalkShortcut) => (T?)(object?)_data.TalkShortcut,
             nameof(SpokenReplies) => (T?)(object?)_data.SpokenReplies,
             nameof(SpeechVoice) => (T?)(object?)_data.SpeechVoice,
@@ -702,6 +716,8 @@ public class JsonSettingsService : ISettingsService, IDisposable
             RailWidth = source.RailWidth,
             RailBuildCollapsed = source.RailBuildCollapsed,
             RailManageCollapsed = source.RailManageCollapsed,
+            TrayHintShown = source.TrayHintShown,
+            LastUpdateCheckUtc = source.LastUpdateCheckUtc,
             TalkShortcut = source.TalkShortcut,
             SpokenReplies = source.SpokenReplies,
             SpeechVoice = source.SpeechVoice,
@@ -854,6 +870,8 @@ public class JsonSettingsService : ISettingsService, IDisposable
         public double RailWidth { get; set; }
         public bool? RailBuildCollapsed { get; set; }
         public bool? RailManageCollapsed { get; set; }
+        public bool TrayHintShown { get; set; }
+        public DateTime? LastUpdateCheckUtc { get; set; }
         public string? TalkShortcut { get; set; }
         public string? SpokenReplies { get; set; }
         public string? SpeechVoice { get; set; }
