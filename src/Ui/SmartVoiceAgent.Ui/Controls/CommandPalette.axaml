@@ -54,6 +54,7 @@
                                  Grid.Column="1"
                                  Text="{Binding Query}"
                                  PlaceholderText="{DynamicResource Lang.Palette.Placeholder}"
+                                 AutomationProperties.Name="{DynamicResource Lang.Palette.Placeholder}"
                                  BorderThickness="0"
                                  Background="Transparent"
                                  Padding="0"
@@ -66,7 +67,10 @@
 
                     <Grid>
                         <ScrollViewer x:Name="ListScroll" MaxHeight="360">
-                            <ItemsControl x:Name="List" ItemsSource="{Binding Results}" Margin="6">
+                            <ItemsControl x:Name="List"
+                                          ItemsSource="{Binding Results}"
+                                          AutomationProperties.Name="{DynamicResource Lang.Palette.Results}"
+                                          Margin="6">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:PaletteRow">
                                         <Panel>
@@ -80,6 +84,7 @@
                                             <Border IsVisible="{Binding IsItem}"
                                                     Classes="PaletteRow"
                                                     Classes.Selected="{Binding IsSelected}"
+                                                    AutomationProperties.Name="{Binding Item.Title}"
                                                     PointerPressed="OnRowPressed">
                                                 <Grid ColumnDefinitions="Auto,Auto,*,Auto">
                                                     <Viewbox Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">

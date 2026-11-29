@@ -106,8 +106,8 @@ public class ErrorHandlingService
 
         // Show error dialog on UI thread
         await ShowErrorDialogAsync(
-            "Critical Error",
-            "An unexpected error occurred and the application may need to close.",
+            Loc.Get("Common.Error.Critical"),
+            Loc.Get("Common.Error.Unexpected"),
             ex);
     }
 
@@ -145,7 +145,7 @@ public class ErrorHandlingService
             // Error icon and title
             var titleBlock = new TextBlock
             {
-                Text = "❌ " + title,
+                Text = title,
                 FontSize = 18,
                 FontWeight = Avalonia.Media.FontWeight.Bold,
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap
@@ -165,7 +165,7 @@ public class ErrorHandlingService
             {
                 var detailsHeader = new TextBlock
                 {
-                    Text = "Error Details:",
+                    Text = Loc.Get("Common.Error.Details"),
                     FontWeight = Avalonia.Media.FontWeight.Bold,
                     Margin = new Avalonia.Thickness(0, 10, 0, 0)
                 };
@@ -187,7 +187,7 @@ public class ErrorHandlingService
                 // Log file location
                 var logInfo = new TextBlock
                 {
-                    Text = $"Details logged to: {GetCurrentLogFilePath()}",
+                    Text = Loc.Format("Common.Error.LoggedTo", GetCurrentLogFilePath()),
                     FontSize = 11,
                     Foreground = Avalonia.Media.Brushes.Gray,
                     TextWrapping = Avalonia.Media.TextWrapping.Wrap
@@ -209,7 +209,7 @@ public class ErrorHandlingService
             {
                 var copyButton = new Button
                 {
-                    Content = "Copy Error"
+                    Content = Loc.Get("Common.Error.Copy")
                 };
                 copyButton.Click += async (s, e) =>
                 {
@@ -230,7 +230,7 @@ public class ErrorHandlingService
             // Open logs button
             var openLogsButton = new Button
             {
-                Content = "Open Logs"
+                Content = Loc.Get("Common.Error.OpenLogs")
             };
             openLogsButton.Click += (s, e) =>
             {
@@ -249,7 +249,7 @@ public class ErrorHandlingService
             // OK button
             var okButton = new Button
             {
-                Content = "OK",
+                Content = Loc.Get("Common.Ok"),
                 IsDefault = true,
                 Width = 80
             };
@@ -325,7 +325,7 @@ public class ErrorHandlingService
 
             var okButton = new Button
             {
-                Content = "OK",
+                Content = Loc.Get("Common.Ok"),
                 IsDefault = true,
                 Width = 80,
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right

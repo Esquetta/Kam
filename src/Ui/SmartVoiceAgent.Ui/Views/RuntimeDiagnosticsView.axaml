@@ -65,7 +65,8 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Classes="PageHeaderActions">
-                    <Button Command="{Binding RefreshCommand}" Classes="SecondaryAction">
+                    <Button Command="{Binding RefreshCommand}" Classes="SecondaryAction"
+                            AutomationProperties.Name="{DynamicResource Lang.Common.Refresh}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <Viewbox Width="16" Height="16" VerticalAlignment="Center"><Path Classes="Icon" Data="{StaticResource IconRefresh}"/></Viewbox>
                             <TextBlock Text="{DynamicResource Lang.Common.Refresh}" VerticalAlignment="Center"/>
@@ -101,6 +102,7 @@
                                            TextWrapping="Wrap"
                                            IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                 <Button Content="{Binding ActionText}"
+                                        AutomationProperties.Name="{Binding ActionText}"
                                         Tag="{Binding ActionTarget}"
                                         Classes="LinkAction"
                                         HorizontalAlignment="Left"
@@ -115,6 +117,7 @@
             <StackPanel Spacing="14">
                 <ToggleButton x:Name="DetailsToggle"
                               Classes="AdvancedToggle"
+                              AutomationProperties.Name="{DynamicResource Lang.Diagnostics.Details.Title}"
                               HorizontalAlignment="Left">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="{DynamicResource Lang.Diagnostics.Details.Title}" FontSize="12" FontWeight="Medium"/>
@@ -145,6 +148,7 @@
                             </StackPanel>
                             <Button Grid.Column="1"
                                     Command="{Binding CopyReadinessReportCommand}"
+                                    AutomationProperties.Name="{DynamicResource Lang.Diagnostics.LiveTest.CopyReport}"
                                     Classes="SecondaryAction"
                                     MinWidth="112"
                                     Height="34"
@@ -261,6 +265,7 @@
                             </StackPanel>
                             <Button Grid.Column="1"
                                     Command="{Binding CheckApplicationUpdateCommand}"
+                                    AutomationProperties.Name="{DynamicResource Lang.Diagnostics.Updates.CheckName}"
                                     Classes="SecondaryAction"
                                     MinWidth="104"
                                     Height="34"
@@ -274,6 +279,7 @@
                             </Button>
                             <Button Grid.Column="2"
                                     Command="{Binding DownloadApplicationUpdateCommand}"
+                                    AutomationProperties.Name="{DynamicResource Lang.Diagnostics.Updates.DownloadName}"
                                     Classes="SecondaryAction"
                                     MinWidth="104"
                                     Height="34"
@@ -287,6 +293,7 @@
                             </Button>
                             <Button Grid.Column="3"
                                     Command="{Binding PlanApplicationRestartCommand}"
+                                    AutomationProperties.Name="{DynamicResource Lang.Diagnostics.Updates.RestartPlan}"
                                     Classes="SecondaryAction"
                                     MinWidth="112"
                                     Height="34"
@@ -459,6 +466,7 @@
                                                Foreground="{DynamicResource TextMutedBrush}"
                                                VerticalAlignment="Center"/>
                                     <Button Command="{Binding RunSkillSmokeCommand}"
+                                            AutomationProperties.Name="{DynamicResource Lang.Diagnostics.SkillSmoke.Run}"
                                             Classes="SecondaryAction"
                                             MinWidth="132"
                                             Height="34"

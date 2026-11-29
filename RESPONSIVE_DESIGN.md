@@ -13,7 +13,7 @@ The shell follows the Kam Studio breakpoints:
 | < 760px wide | Rail shows icons only and hides the recent tasks; Search (Ctrl+K) lists them (`IsRailCompact`) |
 | < 760px tall | Build and Manage start collapsed until the user opens or closes one (`IsShort`) |
 
-`IsCompact` (< 1024px), `IsMedium` and `IsExpanded` still drive `GridColumns` and the responsive converters.
+`IsCompact` (< 1024px), `IsMedium` and `IsExpanded` still drive `GridColumns`.
 
 ## Files Added
 
@@ -31,14 +31,11 @@ A singleton service that tracks window dimensions and provides responsive state:
 ### 2. ResponsiveConverters.cs
 **Location:** `src/Ui/SmartVoiceAgent.Ui/Converters/ResponsiveConverters.cs`
 
-XAML converters for responsive bindings:
-- `ResponsiveColumnConverter` - Returns column count from WindowStateManager
-- `LogPanelVisibilityConverter` - Returns visibility boolean
-- `ResponsiveScaleConverter` - Scales values based on breakpoint
-- `ResponsiveFontSizeConverter` - Returns scaled font sizes
-- `CompactModeConverter` / `MediumModeConverter` / `ExpandedModeConverter` - Breakpoint checks
-- `ReducedMotionConverter` - Returns reduced motion preference
-- `BooleanNegationConverter` - Inverts boolean values
+XAML converters used by the views:
+- `BoolToStatusBrushConverter` - Picks a brush resource from a `trueResource|falseResource` parameter
+- `BoolToOpacityConverter` - Picks an opacity from a `trueValue|falseValue` parameter
+- `StringIsNotNullOrEmptyConverter` - True when a string has text
+- `StringEqualsConverter` - True when a string equals the parameter
 
 ## Files Modified
 
@@ -82,17 +79,6 @@ XAML converters for responsive bindings:
 ### Responsive Grid Columns
 ```xml
 <UniformGrid Columns="{Binding Source={StaticResource WindowStateManager}, Path=GridColumns}">
-```
-
-### Responsive Font Size
-```xml
-<TextBlock FontSize="{Binding Source={StaticResource WindowStateManager}, Path=WindowWidth, Converter={StaticResource ResponsiveFontSizeConverter}, ConverterParameter=48}" />
-```
-
-### Conditional Visibility (Reduced Motion)
-```xml
-<Ellipse Classes="RotatingRing"
-         IsVisible="{Binding Source={StaticResource WindowStateManager}, Path=ReducedMotion, Converter={StaticResource BooleanNegationConverter}}" />
 ```
 
 ## Accessibility

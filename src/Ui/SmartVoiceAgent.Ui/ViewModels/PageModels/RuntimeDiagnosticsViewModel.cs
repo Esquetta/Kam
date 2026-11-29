@@ -46,14 +46,17 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     private string _skillStatus = "Unavailable";
     private Func<string> _skillSmokeStatusSource = () => Loc.Get("Diagnostics.SkillSmoke.NotRun");
     private string _skillSmokeStatus = Loc.Get("Diagnostics.SkillSmoke.NotRun");
-    private string _skillSmokeSummaryValue = string.Empty;
-    private string _applicationVersionText = "Unknown";
+    private Func<string>? _skillSmokeSummary;
+    private Func<string> _skillStatusValue = V("Unavailable");
+    private readonly List<Func<string>> _blockingSources = [];
+    private string _applicationVersionText = Loc.Get("Diagnostics.Value.Unknown");
     private string _applicationUpdateStatus = "Not checked";
     private Func<string> _applicationUpdateActionStatusSource = () => Loc.Get("Diagnostics.Updates.NotChecked");
     private string _applicationUpdateActionStatus = Loc.Get("Diagnostics.Updates.NotChecked");
     private string _downloadedUpdatePackagePath = string.Empty;
     private string _liveTestStatus = "NEEDS_ACTION";
-    private string _liveTestNextAction = "Fix blocking model settings before live commands.";
+    private string _liveTestNextAction = string.Empty;
+    private Func<string> _liveTestNextActionSource = () => string.Empty;
     private Func<string> _readinessReportCopyStatusSource = () => string.Empty;
     private string _readinessReportCopyStatus = string.Empty;
     private ModelProviderProfile? _agentModelProfile;
@@ -357,10 +360,11 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
             else
             {
                 SkillStatus = "Unavailable";
+                _skillStatusValue = V("Unavailable");
                 ReplaceRuntimeItem(
                     "Skill Health",
-                    "Unavailable",
-                    "Skill health service is not registered in this runtime.",
+                    V("Unavailable"),
+                    T("Diagnostics.Detail.SkillHealthUnregistered"),
                     RuntimeDiagnosticSeverity.Warning);
             }
 
@@ -384,11 +388,11 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         if (_skillEvalHarness is null || _skillEvalCaseCatalog is null)
         {
             SetSkillSmokeStatus(() => Loc.Get("Diagnostics.SkillSmoke.ServicesUnavailable"));
-            _skillSmokeSummaryValue = "Unavailable";
+            _skillSmokeSummary = V("Unavailable");
             ReplaceRuntimeItem(
                 "Skill Smoke",
-                "Unavailable",
-                "Skill eval harness is not registered in this runtime.",
+                V("Unavailable"),
+                T("Diagnostics.Detail.SmokeHarnessUnregistered"),
                 RuntimeDiagnosticSeverity.Warning);
             RebuildSummary();
             return;
@@ -406,13 +410,13 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         catch (Exception ex)
         {
             SetSkillSmokeStatus(() => Loc.Get("Diagnostics.SkillSmoke.FailedToRun"));
-            _skillSmokeSummaryValue = "Failed";
+            _skillSmokeSummary = V("Failed");
             ReplaceRuntimeItem(
                 "Skill Smoke",
-                "Failed",
-                ex.Message,
+                V("Failed"),
+                Raw(ex.Message),
                 RuntimeDiagnosticSeverity.Blocked);
-            AddBlockingItem($"Skill smoke failed: {ex.Message}");
+            AddBlockingItem(T("Diagnostics.Blocking.SkillSmokeFailedWith", ex.Message));
             RebuildSummary();
         }
         finally
@@ -427,7 +431,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             _lastApplicationUpdateCheck = ApplicationUpdateCheckResult.Failed(
                 CurrentApplicationVersion(),
-                "Application update service is unavailable.");
+                Loc.Get("Diagnostics.Updates.ServiceUnavailable"));
             _applicationUpdateSession?.RecordCheck(_lastApplicationUpdateCheck);
             SetApplicationUpdateActionStatus(_lastApplicationUpdateCheck.Message);
             ApplyApplicationUpdateDiagnostics();
@@ -448,7 +452,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             _lastApplicationUpdateCheck = ApplicationUpdateCheckResult.Failed(
                 CurrentApplicationVersion(),
-                $"Update check failed: {ex.Message}");
+                Loc.Format("Diagnostics.Updates.CheckFailed", ex.Message));
             _applicationUpdateSession?.RecordCheck(_lastApplicationUpdateCheck);
             SetApplicationUpdateActionStatus(_lastApplicationUpdateCheck.Message);
         }
@@ -464,7 +468,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         if (_applicationUpdateService is null)
         {
             _lastApplicationUpdateDownload = ApplicationUpdateDownloadResult.Failed(
-                "Application update service is unavailable.");
+                Loc.Get("Diagnostics.Updates.ServiceUnavailable"));
             _lastApplicationRestartPlan = null;
             _isApplicationRestartBlocked = false;
             _applicationUpdateSession?.ClearDownload();
@@ -484,7 +488,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         catch (Exception ex)
         {
             _lastApplicationUpdateDownload = ApplicationUpdateDownloadResult.Failed(
-                $"Update package download failed: {ex.Message}");
+                Loc.Format("Diagnostics.Updates.DownloadFailed", ex.Message));
         }
 
         _applicationUpdateSession?.RecordDownload(_lastApplicationUpdateDownload);
@@ -547,7 +551,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
                     validation.Message,
                     null,
                     validation.NormalizedPackagePath ?? packagePath,
-                    ["Download and verify the package again before restart handoff."]);
+                    [Loc.Get("Diagnostics.Updates.DownloadAgain")]);
                 SetApplicationUpdateActionStatus(validation.Message);
                 ApplyApplicationUpdateDiagnostics();
                 RebuildSummary();
@@ -561,10 +565,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             _lastApplicationRestartPlan = new ApplicationRestartPlan(
                 false,
-                "Application restart planner is unavailable.",
+                Loc.Get("Diagnostics.Updates.PlannerUnavailable"),
                 null,
                 packagePath,
-                ["Restart planner service is not registered."]);
+                [Loc.Get("Diagnostics.Updates.PlannerNotRegistered")]);
         }
         else
         {
@@ -629,9 +633,9 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         IntegrationItems.Clear();
         RuntimeItems.Clear();
         ApplicationUpdateItems.Clear();
-        BlockingItems.Clear();
+        ClearBlockingItems();
         SetSkillSmokeStatus(() => Loc.Get("Diagnostics.SkillSmoke.NotRun"));
-        _skillSmokeSummaryValue = string.Empty;
+        _skillSmokeSummary = null;
         _modelConnectionVerified = false;
         _modelConnectionFailed = false;
 
@@ -689,56 +693,55 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             IsCoreReady = false;
             CoreReadinessStatus = "ACTION_NEEDED";
-            AddBlockingItem("Planner model profile is missing.");
-            AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+            AddBlockingItem(T("Diagnostics.Blocking.PlannerMissing"));
+            AiRuntimeItems.Add(Item(
                 "Planner Model",
-                "Missing",
-                "Configure a planner profile in Settings > AI Runtime.",
+                V("Missing"),
+                T("Diagnostics.Detail.PlannerConfigure"),
                 RuntimeDiagnosticSeverity.Blocked));
             return;
         }
 
         var validation = plannerProfile.Validate();
-        var providerModel = $"{plannerProfile.Provider} / {ValueOrMissing(plannerProfile.ModelId)}";
+        var provider = plannerProfile.Provider;
+        var modelId = plannerProfile.ModelId;
+        var requiresKey = RequiresApiKey(provider);
+        var hasKey = HasValue(plannerProfile.ApiKey);
         var modelSeverity = validation.IsValid ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked;
 
-        AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        AiRuntimeItems.Add(Item(
             "Planner Model",
-            providerModel,
-            plannerProfile.Enabled ? "Active planner profile is enabled." : "Planner profile exists but is disabled.",
+            () => $"{provider} / {ValueOrMissing(modelId)}",
+            T(plannerProfile.Enabled ? "Diagnostics.Detail.PlannerEnabled" : "Diagnostics.Detail.PlannerDisabled"),
             plannerProfile.Enabled ? modelSeverity : RuntimeDiagnosticSeverity.Blocked));
 
-        AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        AiRuntimeItems.Add(Item(
             "Planner API Key",
-            RequiresApiKey(plannerProfile.Provider)
-                ? (HasValue(plannerProfile.ApiKey) ? "Present" : "Missing")
-                : "Not required",
-            RequiresApiKey(plannerProfile.Provider)
-                ? "Secret value is stored and never displayed here."
-                : "Local providers can run without a cloud API key.",
-            RequiresApiKey(plannerProfile.Provider) && !HasValue(plannerProfile.ApiKey)
+            V(requiresKey ? (hasKey ? "Present" : "Missing") : "NotRequired"),
+            T(requiresKey ? "Diagnostics.Detail.KeyHidden" : "Diagnostics.Detail.KeyNotNeeded"),
+            requiresKey && !hasKey
                 ? RuntimeDiagnosticSeverity.Blocked
                 : RuntimeDiagnosticSeverity.Ready));
 
-        AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        AiRuntimeItems.Add(Item(
             "Planner Endpoint",
-            HasValue(plannerProfile.Endpoint) ? "Configured" : "Missing",
-            "Endpoint value is hidden from this screen.",
+            V(HasValue(plannerProfile.Endpoint) ? "Configured" : "Missing"),
+            T("Diagnostics.Detail.EndpointHidden"),
             HasValue(plannerProfile.Endpoint) ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked));
 
         if (!plannerProfile.Enabled)
         {
-            AddBlockingItem("Planner profile is disabled.");
+            AddBlockingItem(T("Diagnostics.Blocking.PlannerDisabled"));
         }
 
-        if (RequiresApiKey(plannerProfile.Provider) && !HasValue(plannerProfile.ApiKey))
+        if (requiresKey && !hasKey)
         {
-            AddBlockingItem("Planner API key is missing.");
+            AddBlockingItem(T("Diagnostics.Blocking.PlannerKeyMissing"));
         }
 
         foreach (var error in validation.Errors)
         {
-            AddBlockingItem($"Planner: {error}");
+            AddBlockingItem(T("Diagnostics.Blocking.PlannerError", error));
         }
 
         IsCoreReady = validation.IsValid && plannerProfile.Enabled;
@@ -751,21 +754,21 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     {
         if (chatProfile is null)
         {
-            AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+            AiRuntimeItems.Add(Item(
                 "Chat / Skill Model",
-                plannerProfile is null ? "Missing" : "Planner fallback",
-                plannerProfile is null
-                    ? "Configure a chat profile or a usable planner profile."
-                    : "No dedicated chat profile is active; runtime can fall back to the planner profile.",
+                V(plannerProfile is null ? "Missing" : "PlannerFallback"),
+                T(plannerProfile is null ? "Diagnostics.Detail.ChatMissing" : "Diagnostics.Detail.ChatFallback"),
                 plannerProfile is null ? RuntimeDiagnosticSeverity.Blocked : RuntimeDiagnosticSeverity.Warning));
             return;
         }
 
         var validation = chatProfile.Validate();
-        AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        var provider = chatProfile.Provider;
+        var modelId = chatProfile.ModelId;
+        AiRuntimeItems.Add(Item(
             "Chat / Skill Model",
-            $"{chatProfile.Provider} / {ValueOrMissing(chatProfile.ModelId)}",
-            chatProfile.Enabled ? "Dedicated chat and skill execution profile is enabled." : "Profile exists but is disabled.",
+            () => $"{provider} / {ValueOrMissing(modelId)}",
+            T(chatProfile.Enabled ? "Diagnostics.Detail.ChatEnabled" : "Diagnostics.Detail.ChatProfileDisabled"),
             validation.IsValid && chatProfile.Enabled
                 ? RuntimeDiagnosticSeverity.Ready
                 : RuntimeDiagnosticSeverity.Warning));
@@ -776,7 +779,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         IntegrationItems.Add(CreateOptionalSecretItem(
             "Todoist",
             HasValue(_settingsService.TodoistApiKey),
-            "Task MCP integration token."));
+            "Diagnostics.Detail.TodoistToken"));
 
         var isSmtpConfigured =
             HasValue(_settingsService.SmtpHost)
@@ -787,7 +790,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         IntegrationItems.Add(CreateOptionalSecretItem(
             "Email SMTP",
             isSmtpConfigured,
-            "Email sending remains optional for core agent readiness."));
+            "Diagnostics.Detail.SmtpOptional"));
 
         var isSmsConfigured =
             _settingsService.SmsEnabled
@@ -797,7 +800,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         IntegrationItems.Add(CreateOptionalSecretItem(
             "Twilio SMS",
             isSmsConfigured,
-            "SMS is optional and does not block core runtime readiness."));
+            "Diagnostics.Detail.SmsOptional"));
     }
 
     private async Task ApplyGitHubAppDiagnosticsAsync()
@@ -812,10 +815,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            ReplaceIntegrationItem(new RuntimeDiagnosticItemViewModel(
+            ReplaceIntegrationItem(Item(
                 "GitHub App",
-                "Unavailable",
-                SecretRedactor.Redact($"GitHub App status check failed: {ex.Message}"),
+                V("Unavailable"),
+                () => SecretRedactor.Redact(Loc.Format("Diagnostics.Detail.GitHubCheckFailed", ex.Message)),
                 RuntimeDiagnosticSeverity.Warning));
         }
     }
@@ -826,12 +829,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
             ? "Unavailable"
             : (_hostControl.IsRunning ? "Online" : "Offline");
 
-        RuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        RuntimeItems.Add(Item(
             "Agent Host",
-            HostStatus,
-            _hostControl is null
-                ? "Host control service is not attached to this window yet."
-                : "Reflects the local hosted agent service state.",
+            VCode(HostStatus),
+            T(_hostControl is null ? "Diagnostics.Detail.HostNotAttached" : "Diagnostics.Detail.HostReflects"),
             _hostControl is null
                 ? RuntimeDiagnosticSeverity.Warning
                 : (_hostControl.IsRunning ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked)));
@@ -842,19 +843,19 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         ApplicationUpdateItems.Clear();
         ApplicationVersionText = CurrentApplicationVersion();
 
-        ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+        ApplicationUpdateItems.Add(Item(
             "Current Version",
-            ApplicationVersionText,
-            "Assembly version used for release comparison.",
+            CurrentApplicationVersion,
+            T("Diagnostics.Detail.VersionAssembly"),
             RuntimeDiagnosticSeverity.Ready));
 
         if (_applicationUpdateService is null)
         {
             ApplicationUpdateStatus = "Unavailable";
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Release Feed",
-                "Unavailable",
-                "Application update service is not registered in this runtime.",
+                V("Unavailable"),
+                T("Diagnostics.Detail.UpdateServiceUnregistered"),
                 RuntimeDiagnosticSeverity.Warning));
             AddPackageVerificationDiagnostic();
             AddDownloadedPackageDiagnostic();
@@ -865,10 +866,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         if (_lastApplicationUpdateCheck is null)
         {
             ApplicationUpdateStatus = "Not checked";
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Release Feed",
-                "Not checked",
-                "Use Check Updates to query the configured GitHub Releases feed.",
+                V("NotChecked"),
+                T("Diagnostics.Detail.UseCheckUpdates"),
                 RuntimeDiagnosticSeverity.Warning));
             AddPackageVerificationDiagnostic();
             AddDownloadedPackageDiagnostic();
@@ -876,30 +877,30 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
             return;
         }
 
-        ApplicationUpdateStatus = FormatApplicationUpdateStatus(_lastApplicationUpdateCheck);
-        ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+        var check = _lastApplicationUpdateCheck;
+        ApplicationUpdateStatus = FormatApplicationUpdateStatus(check);
+        ApplicationUpdateItems.Add(Item(
             "Release Feed",
-            ApplicationUpdateStatus,
-            BuildApplicationUpdateFeedDetail(_lastApplicationUpdateCheck),
-            GetApplicationUpdateSeverity(_lastApplicationUpdateCheck)));
+            VCode(ApplicationUpdateStatus),
+            () => BuildApplicationUpdateFeedDetail(check),
+            GetApplicationUpdateSeverity(check)));
 
-        if (_lastApplicationUpdateCheck.Asset is not null)
+        if (check.Asset is not null)
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            var asset = check.Asset;
+            ApplicationUpdateItems.Add(Item(
                 "Release Asset",
-                _lastApplicationUpdateCheck.Asset.Name,
-                $"{FormatBytes(_lastApplicationUpdateCheck.Asset.SizeBytes)} package selected; raw download URL hidden.",
+                Raw(asset.Name),
+                () => Loc.Format("Diagnostics.Detail.AssetSelected", FormatBytes(asset.SizeBytes)),
                 RuntimeDiagnosticSeverity.Ready));
         }
         else
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Release Asset",
-                _lastApplicationUpdateCheck.IsUpdateAvailable ? "Missing" : "Not needed",
-                _lastApplicationUpdateCheck.IsUpdateAvailable
-                    ? "Latest release has no installer asset selected for this app."
-                    : "No package is needed when the app is already current.",
-                _lastApplicationUpdateCheck.IsUpdateAvailable
+                V(check.IsUpdateAvailable ? "Missing" : "NotNeeded"),
+                T(check.IsUpdateAvailable ? "Diagnostics.Detail.AssetMissing" : "Diagnostics.Detail.AssetNotNeeded"),
+                check.IsUpdateAvailable
                     ? RuntimeDiagnosticSeverity.Warning
                     : RuntimeDiagnosticSeverity.Ready));
         }
@@ -922,10 +923,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             ReplaceRuntimeItem(
                 "Planner Trace",
-                "No trace",
-                _skillPlannerTraceStore is null
-                    ? "Planner trace store is not attached to this diagnostics view."
-                    : "Submit a command to produce planner JSON evidence.",
+                V("NoTrace"),
+                T(_skillPlannerTraceStore is null
+                    ? "Diagnostics.Detail.TraceStoreMissing"
+                    : "Diagnostics.Detail.TraceSubmit"),
                 RuntimeDiagnosticSeverity.Warning);
             return;
         }
@@ -934,20 +935,24 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             ReplaceRuntimeItem(
                 "Planner Trace",
-                "Valid",
-                $"{ValueOrMissing(trace.SkillId)}, confidence {trace.Confidence:0.00}, {FormatDuration(trace.DurationMilliseconds)}.",
+                V("Valid"),
+                () => Loc.Format(
+                    "Diagnostics.Detail.TraceValid",
+                    ValueOrMissing(trace.SkillId),
+                    trace.Confidence.ToString("0.00", CultureInfo.CurrentCulture),
+                    FormatDuration(trace.DurationMilliseconds)),
                 RuntimeDiagnosticSeverity.Ready);
             return;
         }
 
         ReplaceRuntimeItem(
             "Planner Trace",
-            "Invalid",
+            V("Invalid"),
             string.IsNullOrWhiteSpace(trace.ErrorMessage)
-                ? "Planner produced an invalid trace."
-                : SecretRedactor.Redact(trace.ErrorMessage),
+                ? T("Diagnostics.Detail.TraceInvalid")
+                : () => SecretRedactor.Redact(trace.ErrorMessage),
             RuntimeDiagnosticSeverity.Blocked);
-        AddBlockingItem("Planner trace invalid: model did not produce a usable skill plan.");
+        AddBlockingItem(T("Diagnostics.Blocking.TraceInvalid"));
     }
 
     private void ApplySkillResultDiagnostic()
@@ -957,16 +962,16 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         {
             ReplaceRuntimeItem(
                 "Skill Result",
-                "No result",
-                _skillExecutionHistoryService is null
-                    ? "Skill execution history service is not attached to this diagnostics view."
-                    : "Run a command or smoke eval to produce normalized skill result evidence.",
+                V("NoResult"),
+                T(_skillExecutionHistoryService is null
+                    ? "Diagnostics.Detail.ResultServiceMissing"
+                    : "Diagnostics.Detail.ResultRun"),
                 RuntimeDiagnosticSeverity.Warning);
             return;
         }
 
         var statusText = FormatSkillExecutionStatus(entry.Status);
-        var detail = BuildSkillResultDetail(entry);
+        Func<string> detail = () => BuildSkillResultDetail(entry);
         if (entry.Success)
         {
             ReplaceRuntimeItem(
@@ -982,7 +987,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
             statusText,
             detail,
             RuntimeDiagnosticSeverity.Blocked);
-        AddBlockingItem($"Last skill execution failed: {entry.SkillId} ({statusText}).");
+        AddBlockingItem(() => Loc.Format("Diagnostics.Blocking.SkillExecFailed", entry.SkillId, statusText()));
     }
 
     private async Task ApplyPlannerLiveConnectionAsync(ModelProviderProfile plannerProfile)
@@ -994,10 +999,10 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         _modelConnectionFailed = isAgentModel && !result.Success;
         if (result.Success)
         {
-            AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+            AiRuntimeItems.Add(Item(
                 "Planner Live Connection",
-                "Verified",
-                $"{result.LiveModelCount} live models returned by provider.",
+                V("Verified"),
+                T("Diagnostics.Detail.LiveModels", result.LiveModelCount),
                 RuntimeDiagnosticSeverity.Ready));
             return;
         }
@@ -1005,11 +1010,11 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         var message = SanitizeDiagnosticMessage(result.Message, plannerProfile.ApiKey);
         IsCoreReady = false;
         CoreReadinessStatus = "ACTION_NEEDED";
-        AddBlockingItem($"Planner live connection failed: {message}");
-        AiRuntimeItems.Add(new RuntimeDiagnosticItemViewModel(
+        AddBlockingItem(T("Diagnostics.Blocking.LiveFailed", message));
+        AiRuntimeItems.Add(Item(
             "Planner Live Connection",
-            "Failed",
-            message,
+            V("Failed"),
+            Raw(message),
             RuntimeDiagnosticSeverity.Blocked));
     }
 
@@ -1025,12 +1030,13 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         _skillBlocked = blocked;
 
         SkillStatus = total == 0 ? "No skills" : $"{healthy}/{total} healthy";
+        _skillStatusValue = total == 0 ? V("NoSkills") : T("Diagnostics.Value.Healthy", healthy, total);
         ReplaceRuntimeItem(
             "Skill Health",
-            SkillStatus,
+            _skillStatusValue,
             total == 0
-                ? "No skills are registered."
-                : $"{needsReview} need review, {blocked} blocked by executor or permissions.",
+                ? T("Diagnostics.Detail.NoSkillsRegistered")
+                : T("Diagnostics.Detail.SkillHealthCounts", needsReview, blocked),
             blocked > 0
                 ? RuntimeDiagnosticSeverity.Blocked
                 : (needsReview > 0 ? RuntimeDiagnosticSeverity.Warning : RuntimeDiagnosticSeverity.Ready));
@@ -1041,11 +1047,11 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         if (summary.Total <= 0)
         {
             SetSkillSmokeStatus(() => Loc.Get("Diagnostics.SkillSmoke.NoneConfigured"));
-            _skillSmokeSummaryValue = "No smoke";
+            _skillSmokeSummary = V("NoSmoke");
             ReplaceRuntimeItem(
                 "Skill Smoke",
-                "No cases",
-                "Smoke eval catalog returned no cases.",
+                V("NoCases"),
+                T("Diagnostics.Detail.SmokeNoCases"),
                 RuntimeDiagnosticSeverity.Warning);
             RebuildSummary();
             return;
@@ -1054,22 +1060,22 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         var passed = summary.Passed;
         var total = summary.Total;
         SetSkillSmokeStatus(() => Loc.Format("Diagnostics.SkillSmoke.Passing", passed, total));
-        _skillSmokeSummaryValue = $"{summary.Passed}/{summary.Total} smoke";
+        _skillSmokeSummary = T("Diagnostics.Value.SmokeScore", passed, total);
 
         var isPassing = summary.Failed == 0;
-        var detail = isPassing
-            ? $"Smoke eval harness executed {summary.Total} cases."
-            : BuildSkillSmokeFailureDetail(summary);
+        Func<string> detail = isPassing
+            ? T("Diagnostics.Detail.SmokeRan", total)
+            : () => BuildSkillSmokeFailureDetail(summary);
 
         ReplaceRuntimeItem(
             "Skill Smoke",
-            $"{summary.Passed}/{summary.Total} passing",
+            T("Diagnostics.Value.Passing", passed, total),
             detail,
             isPassing ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked);
 
         if (!isPassing)
         {
-            AddBlockingItem($"Skill smoke failed: {summary.Passed}/{summary.Total} passing.");
+            AddBlockingItem(T("Diagnostics.Blocking.SmokeFailed", passed, total));
         }
 
         RebuildSummary();
@@ -1233,44 +1239,44 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     {
         RebuildStatusCards();
         SummaryCards.Clear();
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+        var coreReady = IsCoreReady;
+        SummaryCards.Add(Item(
             "Core AI",
-            IsCoreReady ? "Ready" : "Action needed",
-            IsCoreReady
-                ? "Planner profile can generate structured plans."
-                : "Fix blocking model settings before live commands.",
-            IsCoreReady ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked));
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+            V(coreReady ? "Ready" : "ActionNeeded"),
+            T(coreReady ? "Diagnostics.Detail.CorePlannerOk" : "Diagnostics.Detail.CoreFixModel"),
+            coreReady ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked));
+        var hasSmokeSummary = _skillSmokeSummary is not null;
+        SummaryCards.Add(Item(
             "Skills",
-            string.IsNullOrWhiteSpace(_skillSmokeSummaryValue) ? SkillStatus : _skillSmokeSummaryValue,
-            string.IsNullOrWhiteSpace(_skillSmokeSummaryValue)
-                ? "Health service summarizes installed skill readiness."
-                : "Smoke eval harness verifies executable skill behavior.",
+            _skillSmokeSummary ?? _skillStatusValue,
+            T(hasSmokeSummary ? "Diagnostics.Detail.SkillsSmoke" : "Diagnostics.Detail.SkillsHealth"),
             GetSkillSummarySeverity()));
         var commandLoopSummary = GetCommandLoopSummary();
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+        SummaryCards.Add(Item(
             "Command Loop",
             commandLoopSummary.Value,
             commandLoopSummary.Detail,
             commandLoopSummary.Severity));
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+        var configured = IntegrationItems.Count(item => item.IsReady);
+        var integrationTotal = IntegrationItems.Count;
+        SummaryCards.Add(Item(
             "Integrations",
-            $"{IntegrationItems.Count(item => item.IsReady)}/{IntegrationItems.Count} configured",
-            "Optional connectors do not block the core agent.",
-            IntegrationItems.Any(item => item.IsReady)
+            T("Diagnostics.Value.ConfiguredCount", configured, integrationTotal),
+            T("Diagnostics.Detail.IntegrationsOptional"),
+            configured > 0
                 ? RuntimeDiagnosticSeverity.Ready
                 : RuntimeDiagnosticSeverity.Warning));
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+        SummaryCards.Add(Item(
             "Host",
-            HostStatus,
-            "Local hosted agent service state.",
+            VCode(HostStatus),
+            T("Diagnostics.Detail.HostSummary"),
             HostStatus == "Online"
                 ? RuntimeDiagnosticSeverity.Ready
                 : RuntimeDiagnosticSeverity.Warning));
-        SummaryCards.Add(new RuntimeDiagnosticItemViewModel(
+        SummaryCards.Add(Item(
             "Updates",
-            ApplicationUpdateStatus,
-            $"Current version {ApplicationVersionText}.",
+            VCode(ApplicationUpdateStatus),
+            T("Diagnostics.Detail.CurrentVersion", ApplicationVersionText),
             GetApplicationUpdateSummarySeverity()));
 
         RebuildLiveTestSession();
@@ -1283,30 +1289,28 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     {
         LiveTestSteps.Clear();
 
-        LiveTestSteps.Add(new RuntimeDiagnosticItemViewModel(
+        var coreReady = IsCoreReady;
+        LiveTestSteps.Add(Item(
             "Core AI",
-            IsCoreReady ? "Ready" : "Action needed",
-            IsCoreReady
-                ? "Planner profile is configured for structured commands."
-                : "Planner profile or credentials need attention.",
-            IsCoreReady ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked));
+            V(coreReady ? "Ready" : "ActionNeeded"),
+            T(coreReady ? "Diagnostics.Detail.CoreStructured" : "Diagnostics.Detail.CoreNeedsAttention"),
+            coreReady ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked));
 
         LiveTestSteps.Add(BuildPlannerLiveConnectionLiveTestStep());
-        LiveTestSteps.Add(new RuntimeDiagnosticItemViewModel(
+        var host = HostStatus;
+        LiveTestSteps.Add(Item(
             "Agent Host",
-            HostStatus,
-            HostStatus == "Online"
-                ? "Hosted command runtime is active."
-                : "Hosted command runtime must be online for a live session.",
-            HostStatus == "Online"
+            VCode(host),
+            T(host == "Online" ? "Diagnostics.Detail.HostActive" : "Diagnostics.Detail.HostMustBeOnline"),
+            host == "Online"
                 ? RuntimeDiagnosticSeverity.Ready
-                : (HostStatus == "Offline" ? RuntimeDiagnosticSeverity.Blocked : RuntimeDiagnosticSeverity.Warning)));
+                : (host == "Offline" ? RuntimeDiagnosticSeverity.Blocked : RuntimeDiagnosticSeverity.Warning)));
         LiveTestSteps.Add(BuildSkillSmokeLiveTestStep());
         LiveTestSteps.Add(BuildRuntimeEvidenceLiveTestStep("Planner Trace"));
         LiveTestSteps.Add(BuildRuntimeEvidenceLiveTestStep("Skill Result"));
 
         var commandLoopSummary = GetCommandLoopSummary();
-        LiveTestSteps.Add(new RuntimeDiagnosticItemViewModel(
+        LiveTestSteps.Add(Item(
             "Command Loop",
             commandLoopSummary.Value,
             commandLoopSummary.Detail,
@@ -1314,99 +1318,88 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
         IsLiveTestReady = LiveTestSteps.All(step => step.IsReady);
         LiveTestStatus = IsLiveTestReady ? "READY_FOR_LIVE_TEST" : "NEEDS_ACTION";
-        LiveTestNextAction = IsLiveTestReady
-            ? "Run a production command loop smoke."
+        _liveTestNextActionSource = IsLiveTestReady
+            ? T("Diagnostics.Next.CommandLoop")
             : GetLiveTestNextAction(LiveTestSteps.First(step => !step.IsReady));
+        LiveTestNextAction = _liveTestNextActionSource();
     }
 
     private RuntimeDiagnosticItemViewModel BuildPlannerLiveConnectionLiveTestStep()
     {
         var liveConnection = AiRuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals("Planner Live Connection", StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals("Planner Live Connection", StringComparison.OrdinalIgnoreCase));
         if (liveConnection is not null)
         {
-            return new RuntimeDiagnosticItemViewModel(
-                "Planner Live Connection",
-                liveConnection.Value,
-                liveConnection.Detail,
-                liveConnection.Severity);
+            return liveConnection.Relocalized();
         }
 
         if (!IsCoreReady)
         {
-            return new RuntimeDiagnosticItemViewModel(
+            return Item(
                 "Planner Live Connection",
-                "Blocked",
-                "Fix core AI settings before testing the provider connection.",
+                V("Blocked"),
+                T("Diagnostics.Detail.LiveFixCore"),
                 RuntimeDiagnosticSeverity.Blocked);
         }
 
-        return new RuntimeDiagnosticItemViewModel(
+        return Item(
             "Planner Live Connection",
-            "Needs refresh",
-            _modelConnectionTestService is null
-                ? "Live model connection test service is unavailable."
-                : "Click Refresh to verify the planner provider with the saved key.",
+            V("NeedsRefresh"),
+            T(_modelConnectionTestService is null
+                ? "Diagnostics.Detail.LiveServiceMissing"
+                : "Diagnostics.Detail.LiveClickRefresh"),
             RuntimeDiagnosticSeverity.Warning);
     }
 
     private RuntimeDiagnosticItemViewModel BuildSkillSmokeLiveTestStep()
     {
         var skillSmoke = RuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals("Skill Smoke", StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals("Skill Smoke", StringComparison.OrdinalIgnoreCase));
         if (skillSmoke is not null)
         {
-            return new RuntimeDiagnosticItemViewModel(
-                "Skill Smoke",
-                skillSmoke.Value,
-                skillSmoke.Detail,
-                skillSmoke.Severity);
+            return skillSmoke.Relocalized();
         }
 
-        return new RuntimeDiagnosticItemViewModel(
+        return Item(
             "Skill Smoke",
-            "Not run",
-            "Run Skill Smoke to verify executable built-in skill behavior.",
+            V("NotRun"),
+            T("Diagnostics.Detail.SmokeRunHint"),
             RuntimeDiagnosticSeverity.Warning);
     }
 
-    private RuntimeDiagnosticItemViewModel BuildRuntimeEvidenceLiveTestStep(string name)
+    private RuntimeDiagnosticItemViewModel BuildRuntimeEvidenceLiveTestStep(string id)
     {
         var item = RuntimeItems.FirstOrDefault(runtimeItem =>
-            runtimeItem.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            runtimeItem.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (item is not null)
         {
-            return new RuntimeDiagnosticItemViewModel(
-                item.Name,
-                item.Value,
-                item.Detail,
-                item.Severity);
+            return item.Relocalized();
         }
 
-        return new RuntimeDiagnosticItemViewModel(
-            name,
-            "Unavailable",
-            $"{name} evidence is not attached to this diagnostics view.",
+        return Item(
+            id,
+            V("Unavailable"),
+            () => Loc.Format("Diagnostics.Detail.EvidenceMissing", ItemName(id)),
             RuntimeDiagnosticSeverity.Warning);
     }
 
-    private static string GetLiveTestNextAction(RuntimeDiagnosticItemViewModel step)
+    private static Func<string> GetLiveTestNextAction(RuntimeDiagnosticItemViewModel step)
     {
-        return step.Name switch
+        return step.Id switch
         {
-            "Core AI" => "Fix model settings in AI Runtime.",
-            "Planner Live Connection" when step.IsBlocked => "Update model credentials, then refresh diagnostics.",
-            "Planner Live Connection" => "Click Refresh to verify the planner model connection.",
-            "Agent Host" => "Start the local agent host before live testing.",
-            "Skill Smoke" when step.IsBlocked => "Fix failing skill smoke evals, then rerun smoke.",
-            "Skill Smoke" => "Run Skill Smoke.",
-            "Planner Trace" when step.IsBlocked => "Fix the latest planner trace blocker.",
-            "Planner Trace" => "Submit a real command to produce planner JSON evidence.",
-            "Skill Result" when step.IsBlocked => "Fix the latest skill execution blocker.",
-            "Skill Result" => "Run a command or smoke eval to produce normalized skill result evidence.",
-            "Command Loop" when step.IsBlocked => "Fix the latest planner or skill execution blocker.",
-            "Command Loop" => "Run a production command loop smoke.",
-            _ => "Resolve the first non-ready live test step."
+            "Core AI" => T("Diagnostics.Next.CoreAi"),
+            "Planner Live Connection" when step.IsBlocked => T("Diagnostics.Next.LiveBlocked"),
+            "Planner Live Connection" => T("Diagnostics.Next.LiveRefresh"),
+            "Agent Host" => T("Diagnostics.Next.Host"),
+            "Skill Smoke" when step.IsBlocked => T("Diagnostics.Next.SmokeBlocked"),
+            "Skill Smoke" => T("Diagnostics.Next.SmokeRun"),
+            "Planner Trace" when step.IsBlocked => T("Diagnostics.Next.TraceBlocked"),
+            "Planner Trace" => T("Diagnostics.Next.TraceRun"),
+            "Skill Result" when step.IsBlocked => T("Diagnostics.Next.ResultBlocked"),
+            "Skill Result" => T("Diagnostics.Next.ResultRun"),
+            "Command Loop" when step.IsBlocked => T("Diagnostics.Next.LoopBlocked"),
+            "Command Loop" => T("Diagnostics.Next.CommandLoop"),
+            _ => T("Diagnostics.Next.Other")
         };
     }
 
@@ -1416,22 +1409,22 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
         if (!IsCoreReady)
         {
-            SetupActionItems.Add(new RuntimeDiagnosticItemViewModel(
+            SetupActionItems.Add(Item(
                 "Configure AI Runtime",
-                "Required",
-                "Open Settings > AI Runtime and save an enabled planner profile.",
+                V("Required"),
+                T("Diagnostics.Detail.SetupConfigure"),
                 RuntimeDiagnosticSeverity.Blocked));
         }
 
         foreach (var step in LiveTestSteps.Where(step => !step.IsReady))
         {
-            if (!IsCoreReady && step.Name.Equals("Planner Live Connection", StringComparison.OrdinalIgnoreCase))
+            if (!IsCoreReady && step.Id.Equals("Planner Live Connection", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             var action = BuildSetupAction(step);
-            if (SetupActionItems.Any(item => item.Name.Equals(action.Name, StringComparison.OrdinalIgnoreCase)))
+            if (SetupActionItems.Any(item => item.Id.Equals(action.Id, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
@@ -1442,42 +1435,37 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
     private static RuntimeDiagnosticItemViewModel BuildSetupAction(RuntimeDiagnosticItemViewModel step)
     {
-        return step.Name switch
+        return step.Id switch
         {
-            "Core AI" => new RuntimeDiagnosticItemViewModel(
+            "Core AI" => Item(
                 "Configure AI Runtime",
-                "Required",
-                "Open Settings > AI Runtime and save an enabled planner profile.",
+                V("Required"),
+                T("Diagnostics.Detail.SetupConfigure"),
                 RuntimeDiagnosticSeverity.Blocked),
-            "Planner Live Connection" => new RuntimeDiagnosticItemViewModel(
+            "Planner Live Connection" => Item(
                 "Verify Planner Connection",
-                step.IsBlocked ? "Required" : "Review",
-                step.IsBlocked
-                    ? "Update model credentials, then refresh diagnostics."
-                    : "Click Refresh to verify the planner model connection.",
+                V(step.IsBlocked ? "Required" : "Review"),
+                T(step.IsBlocked ? "Diagnostics.Next.LiveBlocked" : "Diagnostics.Next.LiveRefresh"),
                 step.Severity),
-            "Agent Host" => new RuntimeDiagnosticItemViewModel(
+            "Agent Host" => Item(
                 "Start Agent Host",
-                "Required",
-                "Start the local agent host before live testing.",
+                V("Required"),
+                T("Diagnostics.Next.Host"),
                 step.IsBlocked ? RuntimeDiagnosticSeverity.Blocked : RuntimeDiagnosticSeverity.Warning),
-            "Skill Smoke" => new RuntimeDiagnosticItemViewModel(
+            "Skill Smoke" => Item(
                 "Run Skill Smoke",
-                step.IsBlocked ? "Required" : "Recommended",
-                step.IsBlocked
-                    ? "Fix failing skill smoke evals, then rerun smoke."
-                    : "Run Skill Smoke to verify executable built-in skill behavior.",
+                V(step.IsBlocked ? "Required" : "Recommended"),
+                T(step.IsBlocked ? "Diagnostics.Next.SmokeBlocked" : "Diagnostics.Detail.SmokeRunHint"),
                 step.Severity),
-            "Planner Trace" or "Skill Result" or "Command Loop" => new RuntimeDiagnosticItemViewModel(
+            "Planner Trace" or "Skill Result" or "Command Loop" => Item(
                 "Run Command Loop",
-                step.IsBlocked ? "Required" : "Recommended",
-                step.IsBlocked
-                    ? "Fix the latest planner or skill execution blocker."
-                    : "Submit a real command to produce planner JSON and skill result evidence.",
+                V(step.IsBlocked ? "Required" : "Recommended"),
+                T(step.IsBlocked ? "Diagnostics.Next.LoopBlocked" : "Diagnostics.Detail.SetupSubmitCommand"),
                 step.Severity),
             _ => new RuntimeDiagnosticItemViewModel(
-                $"Resolve {step.Name}",
-                step.IsBlocked ? "Required" : "Review",
+                $"Resolve {step.Id}",
+                T("Diagnostics.Item.Resolve", step.Name),
+                V(step.IsBlocked ? "Required" : "Review"),
                 GetLiveTestNextAction(step),
                 step.Severity)
         };
@@ -1511,69 +1499,73 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
     private void AddDownloadedPackageDiagnostic()
     {
-        if (_lastApplicationUpdateDownload?.Success == true
-            && !string.IsNullOrWhiteSpace(_lastApplicationUpdateDownload.FilePath))
+        var download = _lastApplicationUpdateDownload;
+        if (download?.Success == true && !string.IsNullOrWhiteSpace(download.FilePath))
         {
-            var verificationDetail = _lastApplicationUpdateDownload.IsVerified
-                ? "SHA256 verified."
-                : $"Verification: {_lastApplicationUpdateDownload.VerificationStatus}.";
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Downloaded Package",
-                _lastApplicationUpdateDownload.IsVerified ? "Ready" : "Needs verification",
-                $"{Path.GetFileName(_lastApplicationUpdateDownload.FilePath)} downloaded for version {_lastApplicationUpdateDownload.Version ?? "(unknown)"}. {verificationDetail}",
-                _lastApplicationUpdateDownload.IsVerified
+                V(download.IsVerified ? "Ready" : "NeedsVerification"),
+                () => Loc.Format(
+                    "Diagnostics.Detail.PackageDownloaded",
+                    Path.GetFileName(download.FilePath),
+                    download.Version ?? Loc.Get("Diagnostics.Value.UnknownVersion"),
+                    download.IsVerified
+                        ? Loc.Get("Diagnostics.Detail.PackageVerified")
+                        : Loc.Format("Diagnostics.Detail.PackageVerification", download.VerificationStatus)),
+                download.IsVerified
                     ? RuntimeDiagnosticSeverity.Ready
                     : RuntimeDiagnosticSeverity.Warning));
             return;
         }
 
-        if (_lastApplicationUpdateDownload is not null)
+        if (download is not null)
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Downloaded Package",
-                "Failed",
-                SecretRedactor.Redact(_lastApplicationUpdateDownload.Message),
+                V("Failed"),
+                () => SecretRedactor.Redact(download.Message),
                 RuntimeDiagnosticSeverity.Warning));
             return;
         }
 
-        ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+        ApplicationUpdateItems.Add(Item(
             "Downloaded Package",
-            "Not downloaded",
-            "Download is explicit so packages are not pulled during diagnostics refresh.",
+            V("NotDownloaded"),
+            T("Diagnostics.Detail.DownloadExplicit"),
             RuntimeDiagnosticSeverity.Warning));
     }
 
     private void AddPackageVerificationDiagnostic()
     {
-        if (_lastApplicationUpdateDownload is not null)
+        var download = _lastApplicationUpdateDownload;
+        if (download is not null)
         {
-            if (_lastApplicationUpdateDownload.Success && _lastApplicationUpdateDownload.IsVerified)
+            if (download.Success && download.IsVerified)
             {
-                ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+                ApplicationUpdateItems.Add(Item(
                     "Package Verification",
-                    "Verified",
-                    BuildVerificationDetail(_lastApplicationUpdateDownload),
+                    V("Verified"),
+                    () => BuildVerificationDetail(download),
                     RuntimeDiagnosticSeverity.Ready));
                 return;
             }
 
-            if (_lastApplicationUpdateDownload.VerificationStatus.Contains(
+            if (download.VerificationStatus.Contains(
                     "mismatch",
                     StringComparison.OrdinalIgnoreCase))
             {
-                ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+                ApplicationUpdateItems.Add(Item(
                     "Package Verification",
-                    "Mismatch",
-                    BuildVerificationDetail(_lastApplicationUpdateDownload),
+                    V("Mismatch"),
+                    () => BuildVerificationDetail(download),
                     RuntimeDiagnosticSeverity.Blocked));
                 return;
             }
 
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Package Verification",
-                "Not verified",
-                BuildVerificationDetail(_lastApplicationUpdateDownload),
+                V("NotVerified"),
+                () => BuildVerificationDetail(download),
                 RuntimeDiagnosticSeverity.Warning));
             return;
         }
@@ -1586,18 +1578,20 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
         if (string.IsNullOrWhiteSpace(asset.ChecksumDownloadUrl))
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Package Verification",
-                "Not verified",
-                "No checksum asset was found for the selected release package.",
+                V("NotVerified"),
+                T("Diagnostics.Detail.NoChecksumAsset"),
                 RuntimeDiagnosticSeverity.Warning));
             return;
         }
 
-        ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+        ApplicationUpdateItems.Add(Item(
             "Package Verification",
-            "Pending",
-            $"{asset.ChecksumName ?? "Checksum"} will be verified after download.",
+            V("Pending"),
+            () => Loc.Format(
+                "Diagnostics.Detail.ChecksumPending",
+                asset.ChecksumName ?? Loc.Get("Diagnostics.Value.Checksum")),
             RuntimeDiagnosticSeverity.Warning));
     }
 
@@ -1606,42 +1600,42 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         if (_lastApplicationUpdateDownload?.Success == true
             && !_lastApplicationUpdateDownload.IsVerified)
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Restart Plan",
-                "Blocked",
-                "Verify the downloaded package before restart handoff.",
+                V("Blocked"),
+                T("Diagnostics.Updates.VerifyBeforeRestart"),
                 RuntimeDiagnosticSeverity.Blocked));
             return;
         }
 
-        if (_lastApplicationRestartPlan is null)
+        var plan = _lastApplicationRestartPlan;
+        if (plan is null)
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Restart Plan",
-                "Not planned",
-                "Download a package or request a restart plan before closing the app.",
+                V("NotPlanned"),
+                T("Diagnostics.Detail.RestartNotPlanned"),
                 RuntimeDiagnosticSeverity.Warning));
             return;
         }
 
         if (_isApplicationRestartBlocked)
         {
-            ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+            ApplicationUpdateItems.Add(Item(
                 "Restart Plan",
-                "Blocked",
-                SecretRedactor.Redact(_lastApplicationRestartPlan.Message),
+                V("Blocked"),
+                () => SecretRedactor.Redact(plan.Message),
                 RuntimeDiagnosticSeverity.Blocked));
             return;
         }
 
-        var detail = _lastApplicationRestartPlan.CanRestart
-            ? $"{_lastApplicationRestartPlan.Message} Verify the release package before running the installer."
-            : _lastApplicationRestartPlan.Message;
-        ApplicationUpdateItems.Add(new RuntimeDiagnosticItemViewModel(
+        ApplicationUpdateItems.Add(Item(
             "Restart Plan",
-            _lastApplicationRestartPlan.CanRestart ? "Ready" : "Manual",
-            SecretRedactor.Redact(detail),
-            _lastApplicationRestartPlan.CanRestart
+            V(plan.CanRestart ? "Ready" : "Manual"),
+            () => SecretRedactor.Redact(plan.CanRestart
+                ? Loc.Format("Diagnostics.Detail.RestartVerifyInstaller", plan.Message)
+                : plan.Message),
+            plan.CanRestart
                 ? RuntimeDiagnosticSeverity.Ready
                 : RuntimeDiagnosticSeverity.Warning));
     }
@@ -1649,13 +1643,16 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     private static string BuildVerificationDetail(ApplicationUpdateDownloadResult download)
     {
         var detail = string.IsNullOrWhiteSpace(download.VerificationStatus)
-            ? "Package verification did not produce a status."
+            ? Loc.Get("Diagnostics.Detail.NoVerificationStatus")
             : download.VerificationStatus;
 
         if (!string.IsNullOrWhiteSpace(download.ExpectedSha256)
             && !string.IsNullOrWhiteSpace(download.ActualSha256))
         {
-            detail += $" Expected {download.ExpectedSha256}; actual {download.ActualSha256}.";
+            detail += " " + Loc.Format(
+                "Diagnostics.Detail.ChecksumCompare",
+                download.ExpectedSha256,
+                download.ActualSha256);
         }
 
         return SecretRedactor.Redact(detail);
@@ -1665,7 +1662,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     {
         return _applicationVersionProvider?.CurrentVersion
             ?? _applicationUpdateService?.CurrentVersion
-            ?? "Unknown";
+            ?? Loc.Get("Diagnostics.Value.Unknown");
     }
 
     private static string FormatApplicationUpdateStatus(ApplicationUpdateCheckResult update)
@@ -1686,13 +1683,13 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         }
 
         var latestVersion = string.IsNullOrWhiteSpace(update.LatestVersion)
-            ? "(unknown)"
+            ? Loc.Get("Diagnostics.Value.UnknownVersion")
             : update.LatestVersion;
         var releaseName = string.IsNullOrWhiteSpace(update.ReleaseName)
-            ? "latest release"
+            ? Loc.Get("Diagnostics.Value.LatestRelease")
             : update.ReleaseName;
 
-        return $"{releaseName}, latest {latestVersion}.";
+        return Loc.Format("Diagnostics.Detail.FeedLatest", releaseName, latestVersion);
     }
 
     private static RuntimeDiagnosticSeverity GetApplicationUpdateSeverity(ApplicationUpdateCheckResult update)
@@ -1747,14 +1744,16 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     }
 
     private static RuntimeDiagnosticItemViewModel CreateOptionalSecretItem(
-        string name,
+        string id,
         bool isConfigured,
-        string detail)
+        string detailKey)
     {
-        return new RuntimeDiagnosticItemViewModel(
-            name,
-            isConfigured ? "Configured" : "Not configured",
-            isConfigured ? $"{detail} Secret value is hidden." : detail,
+        return Item(
+            id,
+            V(isConfigured ? "Configured" : "NotConfigured"),
+            isConfigured
+                ? () => Loc.Get(detailKey) + " " + Loc.Get("Diagnostics.Detail.SecretHidden")
+                : T(detailKey),
             isConfigured ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Warning);
     }
 
@@ -1764,47 +1763,46 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     {
         if (!status.IsConfigured)
         {
-            var missing = status.MissingSettings is { Count: > 0 }
-                ? $" Missing: {string.Join(", ", status.MissingSettings)}."
-                : string.Empty;
-            return new RuntimeDiagnosticItemViewModel(
+            return Item(
                 "GitHub App",
-                "Not configured",
-                SecretRedactor.Redact($"{status.Message}{missing}"),
+                V("NotConfigured"),
+                () => SecretRedactor.Redact(status.MissingSettings is { Count: > 0 }
+                    ? $"{status.Message} {Loc.Format("Diagnostics.Detail.GitHubMissing", string.Join(", ", status.MissingSettings))}"
+                    : status.Message),
                 RuntimeDiagnosticSeverity.Warning);
         }
 
         if (!status.IsConnected)
         {
-            return new RuntimeDiagnosticItemViewModel(
+            return Item(
                 "GitHub App",
-                "Needs action",
-                SecretRedactor.Redact(status.Message),
+                V("NeedsAction"),
+                () => SecretRedactor.Redact(status.Message),
                 RuntimeDiagnosticSeverity.Warning);
         }
 
         if (repositories is { Success: false })
         {
-            return new RuntimeDiagnosticItemViewModel(
+            return Item(
                 "GitHub App",
-                "Needs action",
-                SecretRedactor.Redact($"GitHub App connected, but repository list validation failed: {repositories.Message}"),
+                V("NeedsAction"),
+                () => SecretRedactor.Redact(
+                    Loc.Format("Diagnostics.Detail.GitHubRepoListFailed", repositories.Message)),
                 RuntimeDiagnosticSeverity.Warning);
         }
 
         var repositoryCount = status.RepositoryCount ?? repositories?.Repositories.Count ?? 0;
-        var value = repositoryCount == 1 ? "1 repo" : $"{repositoryCount} repos";
         var appName = string.IsNullOrWhiteSpace(status.AppName)
-            ? "Configured GitHub App"
+            ? null
             : status.AppName.Trim();
-        var repositoryDetail = FormatGitHubRepositoryPreview(
-            repositories?.Repositories ?? [],
-            repositoryCount);
 
-        return new RuntimeDiagnosticItemViewModel(
+        return Item(
             "GitHub App",
-            value,
-            SecretRedactor.Redact($"{appName} repo list access verified.{repositoryDetail}"),
+            repositoryCount == 1 ? V("RepoOne") : T("Diagnostics.Value.RepoMany", repositoryCount),
+            () => SecretRedactor.Redact(Loc.Format(
+                "Diagnostics.Detail.GitHubVerified",
+                appName ?? Loc.Get("Diagnostics.Value.GitHubAppDefault"),
+                FormatGitHubRepositoryPreview(repositories?.Repositories ?? [], repositoryCount))),
             RuntimeDiagnosticSeverity.Ready);
     }
 
@@ -1821,23 +1819,26 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         var visible = repositories
             .OrderBy(repository => repository.FullName, StringComparer.OrdinalIgnoreCase)
             .Take(maxVisibleRepositories)
-            .Select(repository =>
-                $"{repository.FullName} ({(repository.IsPrivate ? "private" : "public")}, {repository.DefaultBranch})")
+            .Select(repository => Loc.Format(
+                "Diagnostics.Value.RepoEntry",
+                repository.FullName,
+                Loc.Get(repository.IsPrivate ? "Diagnostics.Value.Private" : "Diagnostics.Value.Public"),
+                repository.DefaultBranch))
             .ToArray();
-        var detail = $" Repositories: {string.Join("; ", visible)}";
+        var list = string.Join("; ", visible);
         var hiddenCount = Math.Max(expectedRepositoryCount, repositories.Count) - visible.Length;
         if (hiddenCount > 0)
         {
-            detail += $"; and {hiddenCount} more";
+            list += "; " + Loc.Format("Diagnostics.Detail.GitHubMore", hiddenCount);
         }
 
-        return detail + ".";
+        return " " + Loc.Format("Diagnostics.Detail.GitHubRepositories", list) + ".";
     }
 
     private void ReplaceIntegrationItem(RuntimeDiagnosticItemViewModel item)
     {
         var existing = IntegrationItems.FirstOrDefault(existingItem =>
-            existingItem.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
+            existingItem.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {
             IntegrationItems.Remove(existing);
@@ -1847,28 +1848,80 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     }
 
     private void ReplaceRuntimeItem(
-        string name,
-        string value,
-        string detail,
+        string id,
+        Func<string> value,
+        Func<string> detail,
         RuntimeDiagnosticSeverity severity)
     {
         var existing = RuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {
             RuntimeItems.Remove(existing);
         }
 
-        RuntimeItems.Add(new RuntimeDiagnosticItemViewModel(name, value, detail, severity));
+        RuntimeItems.Add(Item(id, value, detail, severity));
     }
 
-    private void AddBlockingItem(string item)
+    private void AddBlockingItem(Func<string> source)
     {
-        if (!BlockingItems.Contains(item))
+        var text = source();
+        if (!BlockingItems.Contains(text))
         {
-            BlockingItems.Add(item);
+            BlockingItems.Add(text);
+            _blockingSources.Add(source);
         }
     }
+
+    private void ClearBlockingItems()
+    {
+        BlockingItems.Clear();
+        _blockingSources.Clear();
+    }
+
+    private void RelocalizeBlockingItems()
+    {
+        var sources = _blockingSources.ToArray();
+        ClearBlockingItems();
+        foreach (var source in sources)
+        {
+            AddBlockingItem(source);
+        }
+    }
+
+    private static void Relocalize(ObservableCollection<RuntimeDiagnosticItemViewModel> items)
+    {
+        for (var index = 0; index < items.Count; index++)
+        {
+            items[index] = items[index].Relocalized();
+        }
+    }
+
+    private static Func<string> T(string key) => () => Loc.Get(key);
+
+    private static Func<string> T(string key, params object?[] args) => () => Loc.Format(key, args);
+
+    private static Func<string> Raw(string text) => () => text;
+
+    private static Func<string> V(string key) => T("Diagnostics.Value." + key);
+
+    /// <summary>
+    /// Maps an English status code such as <c>Not checked</c> to the value text of the current language.
+    /// </summary>
+    private static Func<string> VCode(string code) =>
+        V(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(code).Replace(" ", string.Empty));
+
+    private const string ItemKeyPrefix = "Diagnostics.Item.";
+
+    private static string ItemName(string id) =>
+        Loc.Get(ItemKeyPrefix + new string(id.Where(char.IsLetter).ToArray()));
+
+    private static RuntimeDiagnosticItemViewModel Item(
+        string id,
+        Func<string> value,
+        Func<string> detail,
+        RuntimeDiagnosticSeverity severity) =>
+        new(id, () => ItemName(id), value, detail, severity);
 
     private void SetSkillSmokeStatus(Func<string> source)
     {
@@ -1915,7 +1968,13 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         Title = Loc.Get("Diagnostics.Title");
         this.RaisePropertyChanged(nameof(CoreReadinessStatusText));
         this.RaisePropertyChanged(nameof(LiveTestStatusText));
-        RebuildStatusCards();
+        ApplicationVersionText = CurrentApplicationVersion();
+        Relocalize(AiRuntimeItems);
+        Relocalize(IntegrationItems);
+        Relocalize(RuntimeItems);
+        Relocalize(ApplicationUpdateItems);
+        RelocalizeBlockingItems();
+        RebuildSummary();
         SkillSmokeStatus = _skillSmokeStatusSource();
         ApplicationUpdateActionStatus = _applicationUpdateActionStatusSource();
         ReadinessReportCopyStatus = _readinessReportCopyStatusSource();
@@ -1927,8 +1986,8 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         HostStatus = isRunning ? "Online" : "Offline";
         ReplaceRuntimeItem(
             "Agent Host",
-            HostStatus,
-            "Reflects the local hosted agent service state.",
+            VCode(HostStatus),
+            T("Diagnostics.Detail.HostReflects"),
             isRunning ? RuntimeDiagnosticSeverity.Ready : RuntimeDiagnosticSeverity.Blocked);
         RebuildSummary();
     }
@@ -1942,7 +2001,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     private RuntimeDiagnosticSeverity GetSkillSummarySeverity()
     {
         var skillSmokeItem = RuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals("Skill Smoke", StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals("Skill Smoke", StringComparison.OrdinalIgnoreCase));
         if (skillSmokeItem is not null)
         {
             return skillSmokeItem.Severity;
@@ -1956,29 +2015,29 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     private CommandLoopSummary GetCommandLoopSummary()
     {
         var plannerTrace = RuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals("Planner Trace", StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals("Planner Trace", StringComparison.OrdinalIgnoreCase));
         var skillResult = RuntimeItems.FirstOrDefault(item =>
-            item.Name.Equals("Skill Result", StringComparison.OrdinalIgnoreCase));
+            item.Id.Equals("Skill Result", StringComparison.OrdinalIgnoreCase));
 
         if (plannerTrace?.IsBlocked == true || skillResult?.IsBlocked == true)
         {
             return new CommandLoopSummary(
-                "Action needed",
-                "Latest planner trace or skill result is blocked.",
+                V("ActionNeeded"),
+                T("Diagnostics.Detail.LoopBlocked"),
                 RuntimeDiagnosticSeverity.Blocked);
         }
 
         if (plannerTrace?.IsReady == true && skillResult?.IsReady == true)
         {
             return new CommandLoopSummary(
-                "Ready",
-                "Latest command produced a valid plan and normalized result.",
+                V("Ready"),
+                T("Diagnostics.Detail.LoopReady"),
                 RuntimeDiagnosticSeverity.Ready);
         }
 
         return new CommandLoopSummary(
-            "Needs command",
-            "Submit a command to verify planner and skill execution together.",
+            V("NeedsCommand"),
+            T("Diagnostics.Detail.LoopNeedsCommand"),
             RuntimeDiagnosticSeverity.Warning);
     }
 
@@ -1987,7 +2046,7 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
         var failedResult = summary.Results.FirstOrDefault(result => !result.Passed);
         if (failedResult is null)
         {
-            return $"{summary.Failed} smoke evals failed.";
+            return Loc.Format("Diagnostics.Detail.SmokeFailedCount", summary.Failed);
         }
 
         var skillId = string.IsNullOrWhiteSpace(failedResult.SkillId)
@@ -2010,27 +2069,27 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
 
         if (!string.IsNullOrWhiteSpace(entry.ErrorCode))
         {
-            parts.Add($"error {SecretRedactor.Redact(entry.ErrorCode)}");
+            parts.Add(Loc.Format("Diagnostics.Detail.ErrorCode", SecretRedactor.Redact(entry.ErrorCode)));
         }
 
         return string.Join(". ", parts) + ".";
     }
 
-    private static string FormatSkillExecutionStatus(SkillExecutionStatus status)
+    private static Func<string> FormatSkillExecutionStatus(SkillExecutionStatus status)
     {
         return status switch
         {
-            SkillExecutionStatus.Cancelled => "Cancelled",
-            SkillExecutionStatus.Disabled => "Disabled",
-            SkillExecutionStatus.ExecutorNotFound => "Executor Missing",
-            SkillExecutionStatus.Failed => "Failed",
-            SkillExecutionStatus.PermissionDenied => "Permission Denied",
-            SkillExecutionStatus.ReviewRequired => "Review Required",
-            SkillExecutionStatus.SkillNotFound => "Skill Missing",
-            SkillExecutionStatus.Succeeded => "Succeeded",
-            SkillExecutionStatus.TimedOut => "Timed Out",
-            SkillExecutionStatus.ValidationFailed => "Validation Failed",
-            _ => status.ToString()
+            SkillExecutionStatus.Cancelled => V("Cancelled"),
+            SkillExecutionStatus.Disabled => V("Disabled"),
+            SkillExecutionStatus.ExecutorNotFound => V("ExecutorMissing"),
+            SkillExecutionStatus.Failed => V("Failed"),
+            SkillExecutionStatus.PermissionDenied => V("PermissionDenied"),
+            SkillExecutionStatus.ReviewRequired => V("ReviewRequired"),
+            SkillExecutionStatus.SkillNotFound => V("SkillMissing"),
+            SkillExecutionStatus.Succeeded => V("Succeeded"),
+            SkillExecutionStatus.TimedOut => V("TimedOut"),
+            SkillExecutionStatus.ValidationFailed => V("ValidationFailed"),
+            _ => Raw(status.ToString())
         };
     }
 
@@ -2040,15 +2099,15 @@ public sealed class RuntimeDiagnosticsViewModel : ViewModelBase
     }
 
     private sealed record CommandLoopSummary(
-        string Value,
-        string Detail,
+        Func<string> Value,
+        Func<string> Detail,
         RuntimeDiagnosticSeverity Severity);
 
     private static bool RequiresApiKey(ModelProviderType provider) => provider != ModelProviderType.Ollama;
 
     private static bool HasValue(string value) => !string.IsNullOrWhiteSpace(value);
 
-    private static string ValueOrMissing(string value) => HasValue(value) ? value : "Missing";
+    private static string ValueOrMissing(string value) => HasValue(value) ? value : Loc.Get("Diagnostics.Value.Missing");
 
     private static bool IsReadyForLiveConnectionTest(ModelProviderProfile profile)
     {

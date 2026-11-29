@@ -14,21 +14,10 @@ public class ResponsiveConvertersTests
 {
     public static TheoryData<IValueConverter> OneWayConverters =>
     [
-        new ResponsiveColumnConverter(),
         new BoolToStatusBrushConverter(),
         new StringIsNotNullOrEmptyConverter(),
-        new CompactModeConverter(),
-        new MediumModeConverter(),
-        new ExpandedModeConverter(),
-        new LogPanelVisibilityConverter(),
-        new ResponsiveScaleConverter(),
-        new ResponsiveFontSizeConverter(),
-        new ReducedMotionConverter(),
         new BoolToOpacityConverter(),
-        new BoolToBoxShadowConverter(),
-        new BoolToStatusTextConverter(),
-        new StringEqualsConverter(),
-        new BrushToGlowBrushConverter()
+        new StringEqualsConverter()
     ];
 
     [Theory]

@@ -4,7 +4,6 @@ namespace SmartVoiceAgent.Ui.ViewModels
     {
         Coordinator,
         Diagnostics,
-        Network,
         Plugins,
         Extensions,
         Integrations,

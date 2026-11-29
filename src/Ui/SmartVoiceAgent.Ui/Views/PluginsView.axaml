@@ -237,6 +237,7 @@
                 </WrapPanel>
                 <TextBox Classes="Search SkillSearch"
                          Text="{Binding SearchText}"
+                         AutomationProperties.Name="{DynamicResource Lang.Skills.Search.Placeholder}"
                          PlaceholderText="{DynamicResource Lang.Skills.Search.Placeholder}">
                     <TextBox.InnerLeftContent>
                         <Viewbox Classes="SearchIcon">
@@ -275,6 +276,7 @@
                                                 <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
                                                     <Button Classes="RowHeader"
                                                             Command="{Binding SelectCommand}"
+                                                            AutomationProperties.Name="{Binding Name}"
                                                             ToolTip.Tip="{DynamicResource Lang.Skills.Card.Details}">
                                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                                                             <Border Classes="KindIcon" Classes.Off="{Binding IsOff}" VerticalAlignment="Center">
@@ -301,11 +303,13 @@
                                                         <Button Classes="SecondaryAction Sm"
                                                                 IsVisible="{Binding CanApproveReview}"
                                                                 Command="{Binding ApproveReviewCommand}"
+                                                                AutomationProperties.Name="{DynamicResource Lang.Skills.Card.ApproveReview}"
                                                                 Content="{DynamicResource Lang.Skills.Card.Approve}"
                                                                 ToolTip.Tip="{DynamicResource Lang.Skills.Card.ApproveReview}"/>
                                                         <Button Classes="SecondaryAction Sm"
                                                                 IsVisible="{Binding CanGrantPermissions}"
                                                                 Command="{Binding GrantPermissionsCommand}"
+                                                                AutomationProperties.Name="{DynamicResource Lang.Skills.Card.GrantPermissions}"
                                                                 Content="{DynamicResource Lang.Skills.Card.Grant}"
                                                                 ToolTip.Tip="{DynamicResource Lang.Skills.Card.GrantPermissions}"/>
                                                     </StackPanel>
@@ -314,12 +318,14 @@
                                                                   Classes="RowToggle"
                                                                   IsChecked="{Binding IsOn}"
                                                                   IsVisible="{Binding CanToggle}"
+                                                                  AutomationProperties.Name="{DynamicResource Lang.Skills.Card.Toggle}"
                                                                   ToolTip.Tip="{DynamicResource Lang.Skills.Card.Toggle}"/>
 
                                                     <Button Grid.Column="3"
                                                             Classes="IconButton"
                                                             VerticalAlignment="Center"
                                                             Command="{Binding SelectCommand}"
+                                                            AutomationProperties.Name="{DynamicResource Lang.Skills.Card.Details}"
                                                             ToolTip.Tip="{DynamicResource Lang.Skills.Card.Details}">
                                                         <Viewbox Classes="Chevron" Width="14" Height="14"><Path Classes="Icon" Data="{StaticResource IconChevronDown}"/></Viewbox>
                                                     </Button>
@@ -377,13 +383,16 @@
                                                           ColumnSpacing="8"
                                                           IsVisible="{Binding $parent[UserControl].((vm:PluginsViewModel)DataContext).CanEditSelectedSkillPolicy}">
                                                         <TextBox Text="{Binding $parent[UserControl].((vm:PluginsViewModel)DataContext).PolicyOptionKeyInput}"
+                                                                 AutomationProperties.Name="{DynamicResource Lang.Skills.Policy.KeyPlaceholder}"
                                                                  PlaceholderText="{DynamicResource Lang.Skills.Policy.KeyPlaceholder}"/>
                                                         <TextBox Grid.Column="1"
                                                                  Text="{Binding $parent[UserControl].((vm:PluginsViewModel)DataContext).PolicyOptionValueInput}"
+                                                                 AutomationProperties.Name="{DynamicResource Lang.Skills.Policy.ValuePlaceholder}"
                                                                  PlaceholderText="{DynamicResource Lang.Skills.Policy.ValuePlaceholder}"/>
                                                         <Button Grid.Column="2"
                                                                 Classes="IconAction"
                                                                 Command="{Binding $parent[UserControl].((vm:PluginsViewModel)DataContext).SaveRuntimePolicyOptionCommand}"
+                                                                AutomationProperties.Name="{DynamicResource Lang.Skills.Policy.SaveTip}"
                                                                 ToolTip.Tip="{DynamicResource Lang.Skills.Policy.SaveTip}">
                                                             <Viewbox Width="14" Height="14"><Path Classes="Icon Accent" Data="{StaticResource IconCheck}"/></Viewbox>
                                                         </Button>
@@ -427,9 +436,11 @@
                         <ComboBox Classes="ImportSource"
                                   ItemsSource="{Binding ImportSources}"
                                   SelectedIndex="{Binding SelectedImportSourceIndex}"
+                                  AutomationProperties.Name="{DynamicResource Lang.Skills.Import.Title}"
                                   HorizontalAlignment="Stretch"/>
                         <TextBox Classes="ImportPath"
                                  Text="{Binding ImportLocation}"
+                                 AutomationProperties.Name="{DynamicResource Lang.Skills.Import.Placeholder}"
                                  PlaceholderText="{DynamicResource Lang.Skills.Import.Placeholder}"/>
                         <Button Grid.Column="2"
                                 Classes="SecondaryAction ImportAction"
