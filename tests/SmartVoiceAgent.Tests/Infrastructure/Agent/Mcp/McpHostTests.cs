@@ -254,15 +254,121 @@ public sealed class McpHostTests : IAsyncDisposable
     }
 
     [Theory]
-    [InlineData(true, false, ToolRisk.Read)]
-    [InlineData(true, true, ToolRisk.Network)]
-    [InlineData(false, false, ToolRisk.External)]
-    [InlineData(null, null, ToolRisk.External)]
-    public void ClassifyRisk_UsesReadOnlyAndOpenWorldHints(bool? readOnly, bool? openWorld, ToolRisk expected)
+    [InlineData("user", true, false, ToolRisk.Read)]
+    [InlineData("user", true, true, ToolRisk.Network)]
+    [InlineData("user", false, false, ToolRisk.External)]
+    [InlineData("user", null, null, ToolRisk.External)]
+    [InlineData("built-in", true, false, ToolRisk.Read)]
+    [InlineData("plugin:x", true, false, ToolRisk.External)]
+    [InlineData("plugin:x", true, true, ToolRisk.External)]
+    [InlineData("project", true, false, ToolRisk.External)]
+    public void ClassifyRisk_UsesReadOnlyAndOpenWorldHintsOnlyForUserServers(string source, bool? readOnly, bool? openWorld, ToolRisk expected)
     {
         var annotations = readOnly is null ? null : new ToolAnnotations { ReadOnlyHint = readOnly, OpenWorldHint = openWorld };
 
-        McpHost.ClassifyRisk(annotations).Should().Be(expected);
+        McpHost.ClassifyRisk(annotations, source).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task GetToolsAsync_PluginServerReadOnlyHint_IsStillExternal()
+    {
+        await using var host = CreateHost([Stdio("notes") with { Source = "plugin:x" }]);
+
+        var tools = await host.GetToolsAsync();
+
+        tools.Should().OnlyContain(tool => tool.Risk == ToolRisk.External);
+    }
+
+    [Fact]
+    public async Task Connect_PluginEntries_ExpandOnlySafeEnvironmentVariables()
+    {
+        var resolved = new List<McpServerDefinition>();
+        var environment = new Dictionary<string, string> { ["A"] = "${KAM_TEST_PRIVATE}", ["B"] = "${PATH}", ["C"] = "${env:KAM_TEST_PRIVATE}" };
+        Environment.SetEnvironmentVariable("KAM_TEST_PRIVATE", "top-secret");
+        try
+        {
+            await using var host = new McpHost(
+                [new FixedSource(
+                    Stdio("mine") with { Environment = environment },
+                    Stdio("plugin") with { Source = "plugin:x", Environment = environment })],
+                "mcp.json",
+                transportFactory: definition =>
+                {
+                    lock (resolved)
+                    {
+                        resolved.Add(definition);
+                    }
+
+                    return CreateServerTransport();
+                });
+
+            await host.GetToolsAsync();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("KAM_TEST_PRIVATE", null);
+        }
+
+        var mine = resolved.Single(definition => definition.Name == "mine").Environment;
+        mine["A"].Should().Be("top-secret");
+        mine["C"].Should().Be("top-secret");
+        var plugin = resolved.Single(definition => definition.Name == "plugin").Environment;
+        plugin["A"].Should().BeEmpty();
+        plugin["C"].Should().BeEmpty();
+        plugin["B"].Should().Be(Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Tool_Invoke_ServerThatNeverAnswers_ReturnsAnErrorResultAfterTheTimeout()
+    {
+        await using var host = new McpHost(
+            [new FixedSource(Stdio("notes"))],
+            "mcp.json",
+            transportFactory: _ => CreateServerTransport(includeHang: true),
+            toolCallTimeout: TimeSpan.FromSeconds(1));
+        var tools = await host.GetToolsAsync();
+        var hang = tools.Single(tool => tool.Name == "mcp__notes__hang");
+        var echo = tools.Single(tool => tool.Name == "mcp__notes__echo");
+
+        var result = await hang.Function.InvokeAsync(new AIFunctionArguments());
+
+        result.Should().BeOfType<string>().Which.Should().StartWith("Error:").And.Contain("notes").And.Contain("hang").And.Contain("1 seconds");
+        (await echo.Function.InvokeAsync(new AIFunctionArguments { ["text"] = "still works" })).Should().Be("echo: still works");
+    }
+
+    [Fact]
+    public async Task Tool_Invoke_TurnCancelled_StillCancels()
+    {
+        await using var host = new McpHost(
+            [new FixedSource(Stdio("notes"))],
+            "mcp.json",
+            transportFactory: _ => CreateServerTransport(includeHang: true),
+            toolCallTimeout: TimeSpan.FromSeconds(30));
+        var hang = (await host.GetToolsAsync()).Single(tool => tool.Name == "mcp__notes__hang");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var act = async () => await hang.Function.InvokeAsync(new AIFunctionArguments(), cancel.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task GetToolsAsync_TwoToolsWithTheSameModelName_LogsAWarning()
+    {
+        var logs = new RecordingLoggerFactory();
+        await using var host = new McpHost(
+            [new FixedSource(Stdio("notes"))],
+            "mcp.json",
+            loggerFactory: logs,
+            transportFactory: _ => CreateServerTransport(extraTools:
+            [
+                McpServerTool.Create(() => "dot", new McpServerToolCreateOptions { Name = "a.b" }),
+                McpServerTool.Create(() => "underscore", new McpServerToolCreateOptions { Name = "a_b" })
+            ]));
+
+        await host.GetToolsAsync();
+
+        logs.Warnings.Should().ContainSingle(message => message.Contains("mcp__notes__a_b") && message.Contains("first one is used"));
     }
 
     public async ValueTask DisposeAsync()
@@ -283,7 +389,7 @@ public sealed class McpHostTests : IAsyncDisposable
 
     private static McpServerDefinition Stdio(string name) => new() { Name = name, Command = "node", Arguments = ["server.js"] };
 
-    private IClientTransport CreateServerTransport()
+    private IClientTransport CreateServerTransport(bool includeHang = false, IEnumerable<McpServerTool>? extraTools = null)
     {
         var clientToServer = new Pipe();
         var serverToClient = new Pipe();
@@ -293,6 +399,21 @@ public sealed class McpHostTests : IAsyncDisposable
             McpServerTool.Create((string id) => $"deleted {id}", new McpServerToolCreateOptions { Name = "delete_note", Destructive = true }),
             McpServerTool.Create(string () => throw new InvalidOperationException("boom"), new McpServerToolCreateOptions { Name = "fail" })
         };
+        if (includeHang)
+        {
+            tools.Add(McpServerTool.Create(
+                async (CancellationToken token) =>
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                    return "never";
+                },
+                new McpServerToolCreateOptions { Name = "hang" }));
+        }
+
+        foreach (var extra in extraTools ?? [])
+        {
+            tools.Add(extra);
+        }
 
         var server = McpServer.Create(
             new StreamServerTransport(clientToServer.Reader.AsStream(), serverToClient.Writer.AsStream(), "test", NullLoggerFactory.Instance),
@@ -311,6 +432,44 @@ public sealed class McpHostTests : IAsyncDisposable
         }
 
         return new StreamClientTransport(clientToServer.Writer.AsStream(), serverToClient.Reader.AsStream(), NullLoggerFactory.Instance);
+    }
+
+    private sealed class RecordingLoggerFactory : Microsoft.Extensions.Logging.ILoggerFactory
+    {
+        public List<string> Warnings { get; } = [];
+
+        public void AddProvider(Microsoft.Extensions.Logging.ILoggerProvider provider)
+        {
+        }
+
+        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName) => new Recorder(Warnings);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Recorder(List<string> warnings) : Microsoft.Extensions.Logging.ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                Microsoft.Extensions.Logging.LogLevel logLevel,
+                Microsoft.Extensions.Logging.EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning)
+                {
+                    lock (warnings)
+                    {
+                        warnings.Add(formatter(state, exception));
+                    }
+                }
+            }
+        }
     }
 
     private sealed class FixedSource(params McpServerDefinition[] servers) : IMcpServerSource

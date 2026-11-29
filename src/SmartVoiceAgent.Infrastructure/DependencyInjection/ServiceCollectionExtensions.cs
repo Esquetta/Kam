@@ -108,7 +108,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISkillExecutor, SystemInformationSkillExecutor>();
         services.AddScoped<ISkillExecutor, ShellSkillExecutor>();
         services.AddScoped<ISkillExecutor, RuntimeAgentSkillExecutor>();
-        services.AddHttpClient<WebPageSkillExecutor>();
+        // Redirects are followed by the executor itself, so every hop is checked.
+        services.AddHttpClient<WebPageSkillExecutor>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ISkillExecutor>(sp => sp.GetRequiredService<WebPageSkillExecutor>());
         services.AddScoped<ISkillExecutor>(sp => new WindowContextSkillExecutor(sp));
         services.AddScoped<ISkillExecutor>(sp => new AccessibilitySkillExecutor(sp));
@@ -168,7 +170,8 @@ public static class ServiceCollectionExtensions
             sp.GetServices<IMcpServerSource>(),
             sp.GetRequiredService<UserMcpServerSource>().ConfigPath,
             sp.GetService<ISecretValueProvider>(),
-            sp.GetService<ILoggerFactory>()));
+            sp.GetService<ILoggerFactory>(),
+            toolCallTimeout: TimeSpan.FromSeconds(sp.GetService<IOptionsMonitor<McpOptions>>()?.CurrentValue.ToolCallTimeoutSeconds ?? 0)));
         services.AddScoped<IAgentToolProvider, McpToolProvider>();
 
         // The user's own signed-in coding-agent CLIs (Codex), switched on in Integrations.

@@ -10,11 +10,31 @@ namespace SmartVoiceAgent.Infrastructure.Agent.Runtime;
 /// </summary>
 public sealed class ToolPermissionRule
 {
-    // The argument a pattern is matched against, in order of preference.
-    private static readonly string[] PrimaryArgumentNames =
-        ["command", "path", "filePath", "url", "applicationName", "appName", "query", "name"];
+    // Path-like arguments of the built-in skills. A call that has any of them is matched on all of them.
+    private static readonly string[] PathArgumentNames =
+        ["path", "filePath", "directoryPath", "sourcePath", "destinationPath", "to"];
 
-    private static readonly Regex ShellControl = new(@"[;&|`<>\r\n]|\$\(", RegexOptions.Compiled);
+    // Other arguments a pattern is matched against, in order of preference, when the call has no command or path.
+    private static readonly string[] OtherArgumentNames = ["url", "applicationName", "appName", "query", "name"];
+
+    // Launchers that run whatever code they are given; "node:*" would allow every script.
+    private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "node", "python", "python3", "py", "pwsh", "powershell", "cmd", "bash", "sh", "wsl", "dotnet", "npx", "deno",
+        "bun", "ruby", "perl", "php"
+    };
+
+    private enum ArgumentKind
+    {
+        None,
+        Command,
+        Path,
+        Other
+    }
+
+    private static readonly Regex ShellControl = new(@"[;&|`<>\r\n({]|\$\(", RegexOptions.Compiled);
+
+    private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);
 
     private readonly Regex _tool;
     private readonly string? _argumentPattern;
@@ -83,29 +103,103 @@ public sealed class ToolPermissionRule
             return true;
         }
 
-        var (name, value) = ReadPrimaryArgument(argumentsJson);
-        if (name == "command" && ShellControl.IsMatch(value))
+        var (kind, values) = ReadArguments(argumentsJson);
+        switch (kind)
         {
-            return isDenyRule
-                && (MatchesArgument(value) || ShellControl.Split(value).Any(part => MatchesArgument(part.Trim())));
-        }
+            case ArgumentKind.Command:
+                // "git  push" is the same command as "git push", so runs of whitespace collapse first.
+                var value = Whitespace.Replace(values[0].Trim(), " ");
+                if (ShellControl.IsMatch(value))
+                {
+                    // Parentheses and script blocks run nested commands: allow rules never match them, deny rules
+                    // look at every piece.
+                    return isDenyRule
+                        && (MatchesArgument(value)
+                            || ShellControl.Split(value).Any(part => MatchesArgument(Whitespace.Replace(part.Trim(), " "))));
+                }
 
-        return MatchesArgument(value.Trim());
+                return MatchesArgument(value);
+            case ArgumentKind.Path:
+                // An allow rule must cover every path of the call; a deny rule needs only one.
+                return isDenyRule
+                    ? values.Any(path => MatchesArgument(NormalizePath(path)))
+                    : values.All(path => MatchesArgument(NormalizePath(path)));
+            case ArgumentKind.Other:
+                return MatchesArgument(values[0].Trim());
+            default:
+                // Nothing recognisable to scope on: deny stays conservative, allow never matches.
+                return isDenyRule && MatchesArgument(values[0].Trim());
+        }
     }
 
     /// <summary>
-    /// Builds the allow rule "Always allow" saves for a call.
+    /// Builds the allow rule "Always allow" saves for a call: a command prefix for shell commands, the parent
+    /// folder for paths, the site for URLs. Returns an empty string when no rule would cover the call safely.
     /// </summary>
     /// <param name="toolName">The model-facing tool name.</param>
     /// <param name="argumentsJson">The call arguments as JSON.</param>
     public static string Suggest(string toolName, string argumentsJson)
     {
-        var (name, value) = ReadPrimaryArgument(argumentsJson);
-        if (name != "command" || string.IsNullOrWhiteSpace(value))
+        var (kind, values) = ReadArguments(argumentsJson);
+        switch (kind)
         {
-            return toolName;
+            case ArgumentKind.Command when !string.IsNullOrWhiteSpace(values[0]):
+                return SuggestCommand(toolName, values[0]);
+            case ArgumentKind.Path:
+                return SuggestPath(toolName, values.Select(NormalizePath).ToList());
+            case ArgumentKind.Other when values[0].Contains("://", StringComparison.Ordinal):
+                var url = values[0].Trim();
+                return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+                    ? $"{toolName}({uri.GetLeftPart(UriPartial.Authority)}/*)"
+                    : $"{toolName}({url})";
+            default:
+                return toolName;
+        }
+    }
+
+    /// <summary>
+    /// Lexically normalizes a path for matching: forward slashes, no <c>.</c> or <c>..</c> segments. The disk is not
+    /// touched, and relative paths stay relative.
+    /// </summary>
+    /// <param name="path">The path as the model wrote it.</param>
+    internal static string NormalizePath(string path)
+    {
+        var text = path.Trim().Replace('\\', '/');
+        var prefix = text.StartsWith("//", StringComparison.Ordinal) ? "//" : text.StartsWith('/') ? "/" : string.Empty;
+        var segments = new List<string>();
+        foreach (var segment in text.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+
+            if (segment != "..")
+            {
+                segments.Add(segment);
+                continue;
+            }
+
+            var top = segments.Count > 0 ? segments[^1] : null;
+            var rooted = prefix.Length > 0 || (segments.Count > 0 && IsDrive(segments[0]));
+            if (top is not null && top != ".." && !(segments.Count == 1 && IsDrive(top)))
+            {
+                segments.RemoveAt(segments.Count - 1);
+            }
+            else if (!rooted)
+            {
+                segments.Add("..");
+            }
         }
 
+        return prefix + string.Join('/', segments);
+    }
+
+    private static bool IsDrive(string segment) =>
+        segment.Length == 2 && segment[1] == ':' && char.IsAsciiLetter(segment[0]);
+
+    private static string SuggestCommand(string toolName, string value)
+    {
         // "git status --short" becomes "git status:*", "ls -la" becomes "ls:*". Only the first command of a
         // chain counts; allow rules never match chained commands anyway.
         var firstCommand = ShellControl.Split(value)[0];
@@ -115,8 +209,62 @@ public sealed class ToolPermissionRule
             return toolName;
         }
 
+        var launcher = Path.GetFileNameWithoutExtension(words[0].Trim('"', '\''));
+        var exact = $"{toolName}({Whitespace.Replace(value.Trim(), " ")})";
+        if (Interpreters.Contains(launcher) && words.Length == 1)
+        {
+            return exact;
+        }
+
+        if (words.Length > 1 && words[1].StartsWith('-'))
+        {
+            // "node -e <code>" or "git -c alias.x=!cmd x" must not turn into "node:*" or "git:*", which would
+            // allow every later invocation of that program.
+            return exact;
+        }
+
         var prefix = words.Length > 1 && !words[1].StartsWith('-') ? $"{words[0]} {words[1]}" : words[0];
         return $"{toolName}({prefix}:*)";
+    }
+
+    private static string SuggestPath(string toolName, IReadOnlyList<string> paths)
+    {
+        var parents = paths.Select(ParentOf).ToList();
+        if (parents.Any(parent => parent is null))
+        {
+            // A file at the root or a bare value such as an address: only that exact value.
+            return paths.Count == 1 && paths[0].Length > 0 ? $"{toolName}({paths[0]})" : string.Empty;
+        }
+
+        // One pattern has to cover every path of the call, so take their common folder.
+        var common = parents[0]!.Split('/');
+        foreach (var parent in parents.Skip(1))
+        {
+            var parts = parent!.Split('/');
+            var length = 0;
+            while (length < common.Length && length < parts.Length
+                && string.Equals(common[length], parts[length], StringComparison.OrdinalIgnoreCase))
+            {
+                length++;
+            }
+
+            common = common[..length];
+        }
+
+        var folder = string.Join('/', common);
+        return folder.Length == 0 || IsDrive(folder) ? string.Empty : $"{toolName}({folder}/*)";
+    }
+
+    private static string? ParentOf(string path)
+    {
+        var slash = path.LastIndexOf('/');
+        if (slash <= 0)
+        {
+            return null;
+        }
+
+        var parent = path[..slash];
+        return parent is "/" || IsDrive(parent) ? null : parent;
     }
 
     private bool MatchesArgument(string value)
@@ -124,40 +272,54 @@ public sealed class ToolPermissionRule
         var pattern = _argumentPattern!;
         if (pattern.EndsWith(":*", StringComparison.Ordinal))
         {
-            var prefix = pattern[..^2];
+            var prefix = Whitespace.Replace(pattern[..^2].Trim(), " ");
             return value.Equals(prefix, StringComparison.OrdinalIgnoreCase)
                 || value.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase);
         }
 
-        return Glob(pattern, ignoreCase: true).IsMatch(value.Replace('\\', '/'))
+        // A rule written with backslashes still matches a call that uses slashes.
+        return Glob(pattern.Replace('\\', '/'), ignoreCase: true).IsMatch(value.Replace('\\', '/'))
             || Glob(pattern, ignoreCase: true).IsMatch(value);
     }
 
-    private static (string Name, string Value) ReadPrimaryArgument(string argumentsJson)
+    private static (ArgumentKind Kind, IReadOnlyList<string> Values) ReadArguments(string argumentsJson)
     {
         try
         {
             using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                foreach (var candidate in PrimaryArgumentNames)
+                var strings = document.RootElement.EnumerateObject()
+                    .Where(property => property.Value.ValueKind == JsonValueKind.String)
+                    .ToList();
+
+                string? Find(string candidate) => strings
+                    .Where(property => property.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase))
+                    .Select(property => property.Value.GetString())
+                    .FirstOrDefault();
+
+                if (Find("command") is { } command)
                 {
-                    foreach (var property in document.RootElement.EnumerateObject())
-                    {
-                        if (property.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)
-                            && property.Value.ValueKind == JsonValueKind.String)
-                        {
-                            return (candidate, property.Value.GetString() ?? string.Empty);
-                        }
-                    }
+                    return (ArgumentKind.Command, [command]);
+                }
+
+                var paths = PathArgumentNames.Select(Find).OfType<string>().ToList();
+                if (paths.Count > 0)
+                {
+                    return (ArgumentKind.Path, paths);
+                }
+
+                if (OtherArgumentNames.Select(Find).OfType<string>().FirstOrDefault() is { } other)
+                {
+                    return (ArgumentKind.Other, [other]);
                 }
             }
 
-            return (string.Empty, document.RootElement.GetRawText());
+            return (ArgumentKind.None, [document.RootElement.GetRawText()]);
         }
         catch (JsonException)
         {
-            return (string.Empty, argumentsJson);
+            return (ArgumentKind.None, [argumentsJson]);
         }
     }
 
