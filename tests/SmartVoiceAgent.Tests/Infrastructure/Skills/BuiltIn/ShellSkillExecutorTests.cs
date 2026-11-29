@@ -253,6 +253,113 @@ public class ShellSkillExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_ShellRun_AllowListNeedsAWordBoundaryAndNoChaining()
+    {
+        var executor = new ShellSkillExecutor(RegistryWith(("shell.allowedCommands", "git")));
+
+        foreach (var command in new[] { "git status; echo x", "gitx", "git status && echo x", "git status | more", "git (echo x)" })
+        {
+            var refused = await executor.ExecuteAsync(SkillPlan.FromObject(
+                "shell.run",
+                new { command, workingDirectory = _workspace, timeoutMilliseconds = 30000 }));
+
+            refused.Success.Should().BeFalse(command);
+            refused.ErrorCode.Should().Be("shell_command_not_allowed", command);
+        }
+
+        // "git status" outside a repository exits non-zero, but it must get past the allow list.
+        var allowed = await executor.ExecuteAsync(SkillPlan.FromObject(
+            "shell.run",
+            new { command = "git status", workingDirectory = _workspace, timeoutMilliseconds = 30000 }));
+
+        allowed.ErrorCode.Should().NotBe("shell_command_not_allowed");
+        allowed.Data.Should().BeOfType<ShellCommandResult>();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShellRun_CapsOutputOfAChattyCommand()
+    {
+        var executor = new ShellSkillExecutor();
+
+        var result = await executor.ExecuteAsync(SkillPlan.FromObject(
+            "shell.run",
+            new
+            {
+                command = ChattyCommand(),
+                workingDirectory = _workspace,
+                timeoutMilliseconds = 60000,
+                maxOutputLength = 1000
+            }));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Message.Should().Contain("[truncated]");
+        var data = result.Data.Should().BeOfType<ShellCommandResult>().Subject;
+        data.Truncated.Should().BeTrue();
+        (data.StdOut.Length + data.StdErr.Length).Should().BeLessThanOrEqualTo(1000);
+        data.StdOut.Should().Contain("[truncated]");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShellRun_ReturnsSoonAfterExitWhenABackgroundChildHoldsTheOutput()
+    {
+        var executor = new ShellSkillExecutor();
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await executor.ExecuteAsync(SkillPlan.FromObject(
+            "shell.run",
+            new
+            {
+                command = BackgroundChildCommand(),
+                workingDirectory = _workspace,
+                timeoutMilliseconds = 60000
+            }));
+
+        stopwatch.Stop();
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Message.Should().Contain("kam-before-background");
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShellRun_RemovesSecretEnvironmentFromTheChild()
+    {
+        const string name = "KAM_TEST_API_KEY";
+        const string value = "kam-secret-value-123";
+        var previous = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, value);
+        try
+        {
+            var hidden = await new ShellSkillExecutor().ExecuteAsync(SkillPlan.FromObject(
+                "shell.run",
+                new { command = PrintEnvironmentCommand(name), workingDirectory = _workspace, timeoutMilliseconds = 30000 }));
+            var passed = await new ShellSkillExecutor(RegistryWith(("shell.passEnvironment", "kam_test_api_key;OTHER")))
+                .ExecuteAsync(SkillPlan.FromObject(
+                    "shell.run",
+                    new { command = PrintEnvironmentCommand(name), workingDirectory = _workspace, timeoutMilliseconds = 30000 }));
+
+            hidden.Success.Should().BeTrue(hidden.ErrorMessage);
+            hidden.Message.Should().Contain("value=<>").And.NotContain(value);
+            passed.Success.Should().BeTrue(passed.ErrorMessage);
+            passed.Message.Should().Contain($"value=<{value}>");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, previous);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShellRun_KeepsOrdinaryEnvironment()
+    {
+        var result = await new ShellSkillExecutor().ExecuteAsync(SkillPlan.FromObject(
+            "shell.run",
+            new { command = PrintEnvironmentCommand("PATH"), workingDirectory = _workspace, timeoutMilliseconds = 30000 }));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Message.Should().NotContain("value=<>");
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ShellRun_RequiresAllowListWhenPolicyIsFailClosed()
     {
         var registry = new InMemorySkillRegistry();
@@ -360,6 +467,38 @@ public class ShellSkillExecutorTests : IDisposable
         return IsWindows()
             ? $"Write-Output '{value}'"
             : $"printf '{value}'";
+    }
+
+    private static InMemorySkillRegistry RegistryWith(params (string Key, string Value)[] options)
+    {
+        var registry = new InMemorySkillRegistry();
+        registry.Register(new KamSkillManifest
+        {
+            Id = "shell.run",
+            RuntimeOptions = options.ToDictionary(option => option.Key, option => option.Value)
+        });
+        return registry;
+    }
+
+    private static string ChattyCommand()
+    {
+        return IsWindows()
+            ? "$line = 'x' * 1000; 1..3000 | ForEach-Object { $line }"
+            : "yes xxxxxxxxxx | head -c 3000000";
+    }
+
+    private static string BackgroundChildCommand()
+    {
+        return IsWindows()
+            ? "Write-Output 'kam-before-background'; Start-Process -NoNewWindow -FilePath ping -ArgumentList '-n','20','127.0.0.1'"
+            : "echo kam-before-background; sleep 20 &";
+    }
+
+    private static string PrintEnvironmentCommand(string name)
+    {
+        return IsWindows()
+            ? $"Write-Output \"value=<$env:{name}>\""
+            : $"printf 'value=<%s>\\n' \"${name}\"";
     }
 
     private static string SleepCommand()

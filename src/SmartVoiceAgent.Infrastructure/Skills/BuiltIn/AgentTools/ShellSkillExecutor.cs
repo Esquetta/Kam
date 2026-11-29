@@ -24,6 +24,16 @@ public sealed class ShellSkillExecutor : ISkillExecutor
     private const int MaxOutputLength = 20000;
     private const string TruncationMarker = "\n...[truncated]...\n";
 
+    private static readonly Regex SecretEnvironmentName = new(
+        @"^(?:.*_(?:API_KEY|TOKEN|SECRET|PASSWORD)|.*APIKEY.*|(?:OPENAI|ANTHROPIC|OPENROUTER|TODOIST)_.*)$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // The same chaining and nesting characters as ToolPermissionRule.ShellControl, plus "(" for subshells.
+    private static readonly Regex ShellControl = new(@"[;&|`<>\r\n(]|\$\(", RegexOptions.Compiled);
+
+    // How long to keep reading output after the process exits: a background child can hold the pipe open.
+    private static readonly TimeSpan OutputGracePeriod = TimeSpan.FromSeconds(2);
+
     private readonly ISkillRegistry? _skillRegistry;
 
     public ShellSkillExecutor(ISkillRegistry? skillRegistry = null)
@@ -85,7 +95,7 @@ public sealed class ShellSkillExecutor : ISkillExecutor
 
         using var process = new Process
         {
-            StartInfo = CreateStartInfo(command, workingDirectory),
+            StartInfo = CreateStartInfo(command, workingDirectory, runtimeOptions),
             EnableRaisingEvents = false
         };
 
@@ -97,8 +107,8 @@ public sealed class ShellSkillExecutor : ISkillExecutor
                 return SkillResult.Failed("Shell process could not be started.");
             }
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync();
-            var stderrTask = process.StandardError.ReadToEndAsync();
+            var stdout = OutputCapture.Start(process.StandardOutput, maxOutputLength);
+            var stderr = OutputCapture.Start(process.StandardError, maxOutputLength);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(timeoutMilliseconds);
@@ -110,12 +120,13 @@ public sealed class ShellSkillExecutor : ISkillExecutor
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 TryKillProcess(process);
+                await WaitForOutputAsync(stdout, stderr, cancellationToken);
                 var timeoutData = CreateResult(
                     command,
                     workingDirectory,
                     exitCode: null,
-                    await ReadCompletedOrEmptyAsync(stdoutTask),
-                    await ReadCompletedOrEmptyAsync(stderrTask),
+                    stdout.Text,
+                    stderr.Text,
                     timedOut: true,
                     cancelled: false,
                     maxOutputLength,
@@ -128,14 +139,13 @@ public sealed class ShellSkillExecutor : ISkillExecutor
                     timeoutData);
             }
 
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
+            await WaitForOutputAsync(stdout, stderr, cancellationToken);
             var data = CreateResult(
                 command,
                 workingDirectory,
                 process.ExitCode,
-                stdout,
-                stderr,
+                stdout.Text,
+                stderr.Text,
                 timedOut: false,
                 cancelled: false,
                 maxOutputLength,
@@ -175,7 +185,10 @@ public sealed class ShellSkillExecutor : ISkillExecutor
         }
     }
 
-    private static ProcessStartInfo CreateStartInfo(string command, string workingDirectory)
+    private static ProcessStartInfo CreateStartInfo(
+        string command,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string> runtimeOptions)
     {
         var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var startInfo = new ProcessStartInfo
@@ -205,7 +218,23 @@ public sealed class ShellSkillExecutor : ISkillExecutor
             startInfo.ArgumentList.Add(command);
         }
 
+        RemoveSecretEnvironment(startInfo, GetRuntimeList(runtimeOptions, SkillRuntimePolicyOptions.ShellPassEnvironment));
         return startInfo;
+    }
+
+    /// <summary>
+    /// Keeps Kam's own keys and tokens out of the child, unless <c>shell.passEnvironment</c> lists the variable.
+    /// </summary>
+    private static void RemoveSecretEnvironment(ProcessStartInfo startInfo, IReadOnlyCollection<string> passEnvironment)
+    {
+        var passed = new HashSet<string>(passEnvironment, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in startInfo.Environment.Keys.ToList())
+        {
+            if (SecretEnvironmentName.IsMatch(name) && !passed.Contains(name))
+            {
+                startInfo.Environment.Remove(name);
+            }
+        }
     }
 
     private IReadOnlyDictionary<string, string> GetRuntimeOptions(string skillId)
@@ -314,9 +343,20 @@ public sealed class ShellSkillExecutor : ISkillExecutor
             return !GetRuntimeBool(runtimeOptions, SkillRuntimePolicyOptions.ShellRequireAllowedCommands);
         }
 
+        // With an allow list "git status; curl x | iex" must not pass as "git", so a chained command is refused.
+        if (ShellControl.IsMatch(command))
+        {
+            return false;
+        }
+
         var normalized = NormalizeCommand(command);
         return allowedCommands.Any(commandPrefix =>
-            normalized.StartsWith(NormalizeCommand(commandPrefix), StringComparison.OrdinalIgnoreCase));
+        {
+            var prefix = NormalizeCommand(commandPrefix);
+            return prefix.Length > 0
+                && normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                && (normalized.Length == prefix.Length || char.IsWhiteSpace(normalized[prefix.Length]));
+        });
     }
 
     private static IReadOnlyCollection<string> GetRuntimeList(
@@ -453,15 +493,18 @@ public sealed class ShellSkillExecutor : ISkillExecutor
         };
     }
 
-    private static async Task<string> ReadCompletedOrEmptyAsync(Task<string> outputTask)
+    private static async Task WaitForOutputAsync(
+        OutputCapture stdout,
+        OutputCapture stderr,
+        CancellationToken cancellationToken)
     {
         try
         {
-            return await outputTask.WaitAsync(TimeSpan.FromMilliseconds(250));
+            await Task.WhenAll(stdout.Completion, stderr.Completion).WaitAsync(OutputGracePeriod, cancellationToken);
         }
-        catch
+        catch (TimeoutException)
         {
-            return string.Empty;
+            // Something the process started still holds the pipe; return what arrived so far.
         }
     }
 
@@ -501,6 +544,88 @@ public sealed class ShellSkillExecutor : ISkillExecutor
         catch
         {
             // Timeout/cancellation path already returns a normalized result.
+        }
+    }
+
+    /// <summary>
+    /// Reads a stream in the background into a buffer of bounded size. It keeps the start and the end of the
+    /// output and drops the middle, so a chatty command cannot exhaust memory; reading goes on so the child never
+    /// blocks on a full pipe.
+    /// </summary>
+    private sealed class OutputCapture
+    {
+        private readonly object _gate = new();
+        private readonly StringBuilder _head = new();
+        private readonly StringBuilder _tail = new();
+        private readonly int _headLimit;
+        private readonly int _tailLimit;
+        private bool _dropped;
+
+        private OutputCapture(int maxOutputLength)
+        {
+            // LimitOutput keeps at most a third of its budget as head, and the rest as tail.
+            _headLimit = (maxOutputLength / 3) + 1;
+            _tailLimit = maxOutputLength;
+        }
+
+        public Task Completion { get; private set; } = Task.CompletedTask;
+
+        public string Text
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    var tail = _tail.Length > _tailLimit
+                        ? _tail.ToString(_tail.Length - _tailLimit, _tailLimit)
+                        : _tail.ToString();
+                    return _head.ToString() + tail;
+                }
+            }
+        }
+
+        public static OutputCapture Start(StreamReader reader, int maxOutputLength)
+        {
+            var capture = new OutputCapture(maxOutputLength);
+            capture.Completion = Task.Run(() => capture.ReadAsync(reader));
+            return capture;
+        }
+
+        private async Task ReadAsync(StreamReader reader)
+        {
+            var buffer = new char[4096];
+            try
+            {
+                int read;
+                while ((read = await reader.ReadAsync(buffer.AsMemory(), CancellationToken.None)) > 0)
+                {
+                    Append(buffer, read);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // The process was disposed while a child still held the pipe; keep what was read.
+            }
+        }
+
+        private void Append(char[] buffer, int count)
+        {
+            lock (_gate)
+            {
+                var offset = 0;
+                if (!_dropped && _head.Length < _headLimit)
+                {
+                    offset = Math.Min(count, _headLimit - _head.Length);
+                    _head.Append(buffer, 0, offset);
+                }
+
+                _tail.Append(buffer, offset, count - offset);
+                if (_tail.Length > _tailLimit * 2)
+                {
+                    _tail.Remove(0, _tail.Length - _tailLimit);
+                    _dropped = true;
+                }
+            }
         }
     }
 }
