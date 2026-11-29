@@ -6,7 +6,8 @@ public static class SkillRuntimePolicyOptions
     public const string ShellAllowedCommands = "shell.allowedCommands";
     public const string ShellAllowedWorkingDirectories = "shell.allowedWorkingDirectories";
     public const string ShellRequireAllowedCommands = "shell.requireAllowedCommands";
-    public const string WebAllowedHosts = "web.allowedHosts";
+    public const string ShellPassEnvironment = "shell.passEnvironment";
+    public const string WebAllowedHosts ="web.allowedHosts";
     public const string WebBlockedHosts = "web.blockedHosts";
     public const string WebAllowPrivateNetwork = "web.allowPrivateNetwork";
     public const string SmokeSkipReason = "smoke.skipReason";
