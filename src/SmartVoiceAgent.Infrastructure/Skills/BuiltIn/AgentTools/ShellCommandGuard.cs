@@ -105,7 +105,10 @@ public static class ShellCommandGuard
     /// <param name="command">The shell command line.</param>
     public static string? FindBlockedRule(string command)
     {
-        return Scan(command, 0);
+        // A backtick is an escape in PowerShell and a command substitution in sh, so both readings are scanned:
+        // once with in-word backticks removed, once with every backtick as a separator.
+        return Scan(command, 0)
+            ?? (command.Contains('`') ? Scan(command.Replace('`', ';'), 0) : null);
     }
 
     private static string? Scan(string command, int depth)
@@ -384,7 +387,7 @@ public static class ShellCommandGuard
     // also counts without it, because on POSIX "r\m" is "rm" (and "\rm" skips an alias).
     private static IEnumerable<string> CommandNames(string token)
     {
-        var trimmed = token.TrimStart('@');
+        var trimmed = token.TrimStart('@', '^');
         yield return CommandName(trimmed);
         if (trimmed.Contains('\\'))
         {

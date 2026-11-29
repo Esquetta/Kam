@@ -25,7 +25,7 @@ public sealed class ShellSkillExecutor : ISkillExecutor
     private const string TruncationMarker = "\n...[truncated]...\n";
 
     private static readonly Regex SecretEnvironmentName = new(
-        @"^(?:.*_(?:API_KEY|TOKEN|SECRET|PASSWORD)|.*APIKEY.*|(?:OPENAI|ANTHROPIC|OPENROUTER|TODOIST)_.*)$",
+        @"^(?:.*_(?:API_KEY|TOKEN|SECRET|PASSWORD)|.*APIKEY.*|.*SECRET.*KEY.*|(?:OPENAI|ANTHROPIC|OPENROUTER|TODOIST)_.*)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // The same chaining and nesting characters as ToolPermissionRule.ShellControl, plus "(" for subshells.

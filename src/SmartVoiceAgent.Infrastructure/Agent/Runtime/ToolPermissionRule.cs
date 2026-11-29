@@ -107,30 +107,44 @@ public sealed class ToolPermissionRule
         switch (kind)
         {
             case ArgumentKind.Command:
-                // "git  push" is the same command as "git push", so runs of whitespace collapse first.
-                var value = Whitespace.Replace(values[0].Trim(), " ");
-                if (ShellControl.IsMatch(value))
-                {
-                    // Parentheses and script blocks run nested commands: allow rules never match them, deny rules
-                    // look at every piece.
-                    return isDenyRule
-                        && (MatchesArgument(value)
-                            || ShellControl.Split(value).Any(part => MatchesArgument(Whitespace.Replace(part.Trim(), " "))));
-                }
-
-                return MatchesArgument(value);
+                // Keys that differ only in case give several commands and the tool may run any of them:
+                // an allow rule must cover every one, a deny rule needs only one.
+                return isDenyRule
+                    ? values.Any(command => MatchesCommand(command, isDenyRule: true))
+                    : values.All(command => MatchesCommand(command, isDenyRule: false));
             case ArgumentKind.Path:
                 // An allow rule must cover every path of the call; a deny rule needs only one.
                 return isDenyRule
                     ? values.Any(path => MatchesArgument(NormalizePath(path)))
                     : values.All(path => MatchesArgument(NormalizePath(path)));
             case ArgumentKind.Other:
-                return MatchesArgument(values[0].Trim());
+                return isDenyRule
+                    ? values.Any(value => MatchesArgument(value.Trim()))
+                    : values.All(value => MatchesArgument(value.Trim()));
             default:
                 // Nothing recognisable to scope on: deny stays conservative, allow never matches.
                 return isDenyRule && MatchesArgument(values[0].Trim());
         }
     }
+
+    private bool MatchesCommand(string command, bool isDenyRule)
+    {
+        // Chaining is checked on the command as written: a newline separates commands, so it must not be
+        // collapsed away with the other whitespace first.
+        var trimmed = command.Trim();
+        if (ShellControl.IsMatch(trimmed))
+        {
+            // Chained and nested commands: allow rules never match them, deny rules look at every piece.
+            return isDenyRule
+                && (MatchesArgument(CollapseWhitespace(trimmed))
+                    || ShellControl.Split(trimmed).Any(part => MatchesArgument(CollapseWhitespace(part))));
+        }
+
+        // "git  push" is the same command as "git push".
+        return MatchesArgument(CollapseWhitespace(trimmed));
+    }
+
+    private static string CollapseWhitespace(string text) => Whitespace.Replace(text.Trim(), " ");
 
     /// <summary>
     /// Builds the allow rule "Always allow" saves for a call: a command prefix for shell commands, the parent
@@ -143,6 +157,9 @@ public sealed class ToolPermissionRule
         var (kind, values) = ReadArguments(argumentsJson);
         switch (kind)
         {
+            case ArgumentKind.Command or ArgumentKind.Other when values.Count > 1:
+                // Several values for one argument: no single rule describes the call.
+                return string.Empty;
             case ArgumentKind.Command when !string.IsNullOrWhiteSpace(values[0]):
                 return SuggestCommand(toolName, values[0]);
             case ArgumentKind.Path:
@@ -211,15 +228,11 @@ public sealed class ToolPermissionRule
 
         var launcher = Path.GetFileNameWithoutExtension(words[0].Trim('"', '\''));
         var exact = $"{toolName}({Whitespace.Replace(value.Trim(), " ")})";
-        if (Interpreters.Contains(launcher) && words.Length == 1)
+        if ((Interpreters.Contains(launcher) && words.Length == 1)
+            || (words.Length > 1 && (words[1].StartsWith('-') || words[1].StartsWith('/'))))
         {
-            return exact;
-        }
-
-        if (words.Length > 1 && words[1].StartsWith('-'))
-        {
-            // "node -e <code>" or "git -c alias.x=!cmd x" must not turn into "node:*" or "git:*", which would
-            // allow every later invocation of that program.
+            // "node -e <code>", "cmd /c dir" or "git -c alias.x=!cmd x" must not turn into "node:*", "cmd /c:*"
+            // or "git:*", which would allow every later invocation of that program.
             return exact;
         }
 
@@ -251,8 +264,9 @@ public sealed class ToolPermissionRule
             common = common[..length];
         }
 
+        // "../*" would also match "../../anything", so a folder above the working directory gets no rule.
         var folder = string.Join('/', common);
-        return folder.Length == 0 || IsDrive(folder) ? string.Empty : $"{toolName}({folder}/*)";
+        return folder.Length == 0 || IsDrive(folder) || common[0] == ".." ? string.Empty : $"{toolName}({folder}/*)";
     }
 
     private static string? ParentOf(string path)
@@ -293,25 +307,27 @@ public sealed class ToolPermissionRule
                     .Where(property => property.Value.ValueKind == JsonValueKind.String)
                     .ToList();
 
-                string? Find(string candidate) => strings
+                // Every key that matches without regard to case counts: the tool reads the exact name first,
+                // so "COMMAND" beside "command" must not hide the value that runs.
+                List<string> Find(string candidate) => strings
                     .Where(property => property.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase))
-                    .Select(property => property.Value.GetString())
-                    .FirstOrDefault();
+                    .Select(property => property.Value.GetString() ?? string.Empty)
+                    .ToList();
 
-                if (Find("command") is { } command)
+                if (Find("command") is { Count: > 0 } commands)
                 {
-                    return (ArgumentKind.Command, [command]);
+                    return (ArgumentKind.Command, commands);
                 }
 
-                var paths = PathArgumentNames.Select(Find).OfType<string>().ToList();
+                var paths = PathArgumentNames.SelectMany(Find).ToList();
                 if (paths.Count > 0)
                 {
                     return (ArgumentKind.Path, paths);
                 }
 
-                if (OtherArgumentNames.Select(Find).OfType<string>().FirstOrDefault() is { } other)
+                if (OtherArgumentNames.Select(Find).FirstOrDefault(found => found.Count > 0) is { } others)
                 {
-                    return (ArgumentKind.Other, [other]);
+                    return (ArgumentKind.Other, others);
                 }
             }
 

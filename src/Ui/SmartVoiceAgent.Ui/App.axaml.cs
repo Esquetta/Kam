@@ -207,14 +207,19 @@ namespace SmartVoiceAgent.Ui
                 var updateChecker = new QuietUpdateChecker(
                     applicationUpdateService,
                     _mainViewModel.SettingsService,
-                    result => _notices.Show(
-                        Loc.Format("Shell.Notice.UpdateAvailable", result.LatestVersion),
-                        Loc.Get("Shell.Notice.OpenDiagnostics"),
-                        () =>
-                        {
-                            ShowMainWindow(desktop);
-                            ((System.Windows.Input.ICommand)_mainViewModel.NavigateToPageCommand).Execute(NavView.Diagnostics);
-                        }));
+                    result => Dispatcher.UIThread.Post(() =>
+                    {
+                        // Diagnostics reads the last check from the session, so the notice's action lands on it.
+                        applicationUpdateSession.RecordCheck(result);
+                        _notices.Show(
+                            Loc.Format("Shell.Notice.UpdateAvailable", result.LatestVersion),
+                            Loc.Get("Shell.Notice.OpenDiagnostics"),
+                            () =>
+                            {
+                                ShowMainWindow(desktop);
+                                ((System.Windows.Input.ICommand)_mainViewModel.NavigateToPageCommand).Execute(NavView.Diagnostics);
+                            });
+                    }));
                 _ = Task.Run(() => updateChecker.RunAsync(QuietUpdateChecker.StartupDelay));
 
                 // Start the host

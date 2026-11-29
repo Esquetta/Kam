@@ -58,6 +58,15 @@ public class ShellCommandGuardTests
         ShellCommandGuard.FindBlockedRule(command).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("echo x`rm -rf dir`y")]
+    [InlineData("echo `rm -rf dir`")]
+    [InlineData("cmd /c ^del x")]
+    public void FindBlockedRule_BacktickSubstitutionAndLeadingCaret_AreRefused(string command)
+    {
+        ShellCommandGuard.FindBlockedRule(command).Should().NotBeNull();
+    }
+
     [Fact]
     public void FindBlockedRule_EncodedCommandThatIsHarmless_IsAllowed()
     {
