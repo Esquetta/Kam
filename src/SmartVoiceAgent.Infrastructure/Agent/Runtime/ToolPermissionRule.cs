@@ -303,15 +303,18 @@ public sealed class ToolPermissionRule
             using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                var strings = document.RootElement.EnumerateObject()
-                    .Where(property => property.Value.ValueKind == JsonValueKind.String)
+                var properties = document.RootElement.EnumerateObject()
+                    .Where(property => property.Value.ValueKind != JsonValueKind.Null)
                     .ToList();
 
                 // Every key that matches without regard to case counts: the tool reads the exact name first,
-                // so "COMMAND" beside "command" must not hide the value that runs.
-                List<string> Find(string candidate) => strings
+                // so "COMMAND" beside "command" must not hide the value that runs. A value that is not a
+                // string reaches the tool as its JSON text, so that text is what the rule judges.
+                List<string> Find(string candidate) => properties
                     .Where(property => property.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase))
-                    .Select(property => property.Value.GetString() ?? string.Empty)
+                    .Select(property => property.Value.ValueKind == JsonValueKind.String
+                        ? property.Value.GetString() ?? string.Empty
+                        : property.Value.GetRawText())
                     .ToList();
 
                 if (Find("command") is { Count: > 0 } commands)
