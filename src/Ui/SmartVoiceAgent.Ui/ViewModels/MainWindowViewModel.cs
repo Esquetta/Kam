@@ -763,14 +763,29 @@ namespace SmartVoiceAgent.Ui.ViewModels
                 return;
             }
 
-            
-            if (_hostControl.IsRunning)
+            try
             {
-                await _hostControl.StopAsync();
+                if (_hostControl.IsRunning)
+                {
+                    await _hostControl.StopAsync();
+                }
+                else
+                {
+                    await _hostControl.StartAsync();
+                }
+
+                if (_hostFailureReason is not null)
+                {
+                    _hostFailureReason = null;
+                    UpdateStatusProperties();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                await _hostControl.StartAsync();
+                UiLog.Error(ex, "Could not toggle the command loop");
+                _hostFailureReason = Loc.Format("Shell.Status.HostToggleFailed", ex.Message);
+                UpdateStatusProperties();
+                AddLog($"Command loop toggle failed: {ex.Message}");
             }
         }
 

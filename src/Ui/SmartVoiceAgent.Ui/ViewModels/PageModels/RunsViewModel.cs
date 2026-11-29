@@ -324,9 +324,10 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
                     sessions = await _sessions.ListAsync().ConfigureAwait(true);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // A store that cannot be read leaves its rows out; the other store still shows.
+                UiLog.Error(ex, "Runs: could not read the task sessions");
             }
 
             try
@@ -337,9 +338,10 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
                     runs = await Task.Run(() => store.List(200)).ConfigureAwait(true);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // See above.
+                UiLog.Error(ex, "Runs: could not read the role-agent runs");
             }
 
             try
@@ -350,9 +352,10 @@ namespace SmartVoiceAgent.Ui.ViewModels.PageModels
                     subagentRuns = await Task.Run(() => tracker.List(maxCount: 200)).ConfigureAwait(true);
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // See above.
+                UiLog.Error(ex, "Runs: could not read the subagent runs");
             }
 
             if (version != _loadVersion)

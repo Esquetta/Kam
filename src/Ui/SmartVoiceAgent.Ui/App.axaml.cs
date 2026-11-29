@@ -39,6 +39,8 @@ namespace SmartVoiceAgent.Ui
         private ErrorHandlingService? _errorHandlingService;
         private SettingsConfigurationProvider? _settingsConfiguration;
         private CancellationTokenSource? _settingsApplyDelay;
+        private readonly AppNoticeToast _notices = new();
+        private readonly NoticeRateLimiter _errorNoticeLimiter = new(TimeSpan.FromSeconds(10));
 
         /// <summary>
         /// Gets the service provider for dependency injection access from ViewModels
@@ -186,6 +188,35 @@ namespace SmartVoiceAgent.Ui
                 // Apply startup behavior settings
                 ApplyStartupBehavior(desktop, settingsService);
 
+                // The first time the window hides to the tray in an install, say Kam is still running.
+                if (desktop.MainWindow is MainWindow trayWindow)
+                {
+                    trayWindow.HiddenToTray += (_, _) =>
+                    {
+                        if (TrayHint.TryMarkShown(_mainViewModel.SettingsService))
+                        {
+                            _notices.Show(Loc.Get("Shell.Notice.TrayHint"));
+                        }
+                    };
+                }
+
+                // A second Kam asks this one to show its window (Windows only; see SingleInstance).
+                SingleInstance.StartActivationListener(() => Dispatcher.UIThread.Post(() => ShowMainWindow(desktop)));
+
+                // Quiet update check 30 s after startup, at most once a day; it only shows a notice.
+                var updateChecker = new QuietUpdateChecker(
+                    applicationUpdateService,
+                    _mainViewModel.SettingsService,
+                    result => _notices.Show(
+                        Loc.Format("Shell.Notice.UpdateAvailable", result.LatestVersion),
+                        Loc.Get("Shell.Notice.OpenDiagnostics"),
+                        () =>
+                        {
+                            ShowMainWindow(desktop);
+                            ((System.Windows.Input.ICommand)_mainViewModel.NavigateToPageCommand).Execute(NavView.Diagnostics);
+                        }));
+                _ = Task.Run(() => updateChecker.RunAsync(QuietUpdateChecker.StartupDelay));
+
                 // Start the host
                 _ = StartHostAsync(_host);
 
@@ -222,6 +253,23 @@ namespace SmartVoiceAgent.Ui
             }
 
             base.OnFrameworkInitializationCompleted();
+        }
+
+        private static void ShowMainWindow(IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var window = desktop.MainWindow;
+            if (window is null)
+            {
+                return;
+            }
+
+            window.Show();
+            if (window.WindowState == Avalonia.Controls.WindowState.Minimized)
+            {
+                window.WindowState = Avalonia.Controls.WindowState.Normal;
+            }
+
+            window.Activate();
         }
 
         /// <summary>
@@ -486,21 +534,46 @@ namespace SmartVoiceAgent.Ui
             _errorHandlingService.LogInformation("Application starting - Global exception handling initialized");
 
             // Handle UI thread exceptions
-            Dispatcher.UIThread.UnhandledException += (sender, e) =>
+            UiLog.Sink = (ex, message) =>
             {
-                Console.WriteLine($"UI THREAD ERROR: {e.Exception.Message}");
-                _errorHandlingService?.LogError(e.Exception, "Unhandled Avalonia UI thread exception");
+                if (ex is null)
+                {
+                    _errorHandlingService?.LogWarning(message);
+                }
+                else
+                {
+                    _errorHandlingService?.LogError(ex, message);
+                }
             };
 
-            AppDomain.CurrentDomain.UnhandledException += async (sender, e) =>
+            // A binding or handler exception keeps the app running; the user sees one short notice at most every 10 s.
+            Dispatcher.UIThread.UnhandledException += (sender, e) =>
+            {
+                e.Handled = true;
+                Console.WriteLine($"UI THREAD ERROR: {e.Exception.Message}");
+                _errorHandlingService?.LogError(e.Exception, "Unhandled Avalonia UI thread exception");
+                try
+                {
+                    if (_errorNoticeLimiter.TryAcquire(DateTimeOffset.UtcNow))
+                    {
+                        _notices.Show(Loc.Get("Shell.Notice.Error"));
+                    }
+                }
+                catch (Exception noticeError)
+                {
+                    _errorHandlingService?.LogError(noticeError, "Could not show the error notice");
+                }
+            };
+
+            // The process is dying: write the log and nothing else (no dialog, no awaiting). The file sink writes through.
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
             {
                 var exception = e.ExceptionObject as Exception;
-                Console.WriteLine($"💥 FATAL ERROR: {exception?.Message}");
-                Console.WriteLine(exception?.StackTrace);
-                
-                if (exception != null && _errorHandlingService != null)
+                Console.WriteLine($"FATAL ERROR: {exception?.Message}");
+                if (exception != null)
                 {
-                    await _errorHandlingService.HandleFatalExceptionAsync(exception);
+                    _errorHandlingService?.LogError(exception, "Fatal unhandled exception");
+                    Program.LogFatal(exception);
                 }
             };
 
