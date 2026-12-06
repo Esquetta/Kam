@@ -64,6 +64,14 @@
     "replace": "$1<REPO>"
   },
   {
+    "why": "files.info reports when the checked-out source file was created, changed and last read; those are the file system's times for this checkout, not Kam's behaviour.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(Created|Modified|Last accessed): \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}",
+    "replace": "$1: <FILE-TIME>"
+  },
+  {
     "why": "Duration in milliseconds a program reported (\"took 12 ms\"): differs on every run and every machine.",
     "in": [
       "body"
