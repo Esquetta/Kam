@@ -1,0 +1,30 @@
+{
+  "kind": "console",
+  "build": { "command": "dotnet", "args": ["build", "src/SmartVoiceAgent.AgentHost.ConsoleApp/SmartVoiceAgent.AgentHost.ConsoleApp.csproj", "-c", "Release", "-v", "q", "-nologo"] },
+  "start": {
+    "command": "src\\SmartVoiceAgent.AgentHost.ConsoleApp\\bin\\Release\\net9.0\\SmartVoiceAgent.AgentHost.ConsoleApp.exe",
+    "environment": {
+      "APPDATA": "na-profile",
+      "USERPROFILE": "na-profile",
+      "Logging__Console__LogLevel__Default": "None",
+      "AIService__Provider": "OpenRouter",
+      "AIService__Endpoint": "{standIn:llm}",
+      "AIService__ModelId": "nvidia/nemotron-3.5-lightning:free"
+    }
+  },
+  "startAfter": {
+    "command": "src\\SmartVoiceAgent.AgentHost.ConsoleApp\\bin\\Release\\net10.0\\SmartVoiceAgent.AgentHost.ConsoleApp.exe",
+    "environment": {
+      "APPDATA": "na-profile",
+      "USERPROFILE": "na-profile",
+      "Logging__Console__LogLevel__Default": "None",
+      "AIService__Provider": "OpenRouter",
+      "AIService__Endpoint": "{standIn:llm}",
+      "AIService__ModelId": "nvidia/nemotron-3.5-lightning:free"
+    }
+  },
+  "standIns": [ { "name": "llm", "upstream": "https://openrouter.ai/api/v1" } ],
+  "files": ["Kam/"],
+  "readyTimeoutSeconds": 600,
+  "stepTimeoutSeconds": 120
+}

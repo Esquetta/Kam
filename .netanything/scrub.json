@@ -1,0 +1,121 @@
+[
+  {
+    "why": "A skill's run time in milliseconds, printed after each smoke result, changes on every run.",
+    "in": [
+      "body"
+    ],
+    "pattern": "\\(\\d+ ms\\)",
+    "replace": "(<ELAPSED> ms)"
+  },
+  {
+    "why": "The run time Kam stores with each skill execution and planner trace changes on every run.",
+    "in": [
+      "body"
+    ],
+    "pattern": "\"durationMilliseconds\":\\d+",
+    "replace": "\"durationMilliseconds\":<ELAPSED>"
+  },
+  {
+    "why": "Each line of Kam's pipeline log starts with the local time it was written, with the machine's UTC offset.",
+    "in": [
+      "body"
+    ],
+    "pattern": "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} [+-]\\d{2}:\\d{2}",
+    "replace": "<LOG-TIME>"
+  },
+  {
+    "why": "The pipeline log file is named after the day it was written.",
+    "in": [
+      "body"
+    ],
+    "pattern": "pipeline-\\d{8}\\.log",
+    "replace": "pipeline-<DATE>.log"
+  },
+  {
+    "why": "Paths into the checkout start with wherever the repository was cloned; only the part from src/ on is behaviour.",
+    "in": [
+      "body"
+    ],
+    "pattern": "[A-Za-z]:(?:\\\\+[^\\\\\\s\"':,]+)*?\\\\+(?=src\\\\+SmartVoiceAgent\\.)",
+    "replace": "<REPO>\\"
+  },
+  {
+    "why": "The workspace and working directory Kam prints and stores are the folder the repository was cloned into.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(workspace: |\"workingDirectory\":\")[A-Za-z]:[^\"\\r\\n]*",
+    "replace": "$1<REPO>"
+  },
+  {
+    "why": "shell.run reports the folder it ran in, which is the folder the repository was cloned into.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(Working Directory: )[A-Za-z]:(?:\\\\\\\\[^\\\\\"\\r\\n]+)*",
+    "replace": "$1<REPO>"
+  },
+  {
+    "why": "The missing workspace is named by its full path, which starts with the folder the repository was cloned into.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(Workspace does not exist: )[A-Za-z]:.*(?=\\\\does-not-exist)",
+    "replace": "$1<REPO>"
+  },
+  {
+    "why": "Duration in milliseconds a program reported (\"took 12 ms\"): differs on every run and every machine.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(?i)\\b(took|in|after|elapsed:?|duration:?)\\s+\\d+(?:[.,]\\d+)?\\s?(ms|milliseconds?)\\b",
+    "replace": "${1} <ELAPSED>",
+    "steps": [
+      "skill-smoke-run"
+    ]
+  },
+  {
+    "why": "GUID generated at run time.",
+    "in": [
+      "body"
+    ],
+    "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+    "replace": "<GUID>",
+    "steps": [
+      "skill-smoke-run",
+      "skill-smoke-summary",
+      "command-smoke-model",
+      "command-smoke-model-not-found",
+      "coding-agent-plain-text-model"
+    ]
+  },
+  {
+    "why": "Date and time rendered from the clock (ISO 8601).",
+    "in": [
+      "body"
+    ],
+    "pattern": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?",
+    "replace": "<DATETIME>",
+    "steps": [
+      "summary-written",
+      "skill-smoke-run",
+      "skill-smoke-summary",
+      "command-smoke-model",
+      "command-smoke-model-not-found",
+      "coding-agent-plain-text-model"
+    ]
+  },
+  {
+    "why": "UTC offset of the machine's time zone after a local time: another machine can be in another time zone.",
+    "in": [
+      "body"
+    ],
+    "pattern": "(<DATETIME(?:-12H|-24H)?>)( ?){localOffset}",
+    "replace": "${1}${2}<LOCAL-OFFSET>",
+    "steps": [
+      "summary-written",
+      "skill-smoke-run",
+      "skill-smoke-summary"
+    ]
+  }
+]
