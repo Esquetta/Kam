@@ -937,7 +937,7 @@ namespace SmartVoiceAgent.Ui.ViewModels
             {
                 // Show about info in coordinator or log
                 AddLog("Kam - AI Workstation Assistant v1.0");
-                AddLog("Built with .NET 9.0 and Avalonia UI");
+                AddLog("Built with .NET 10.0 and Avalonia UI");
             };
 
             service.ExitRequested += (s, e) =>

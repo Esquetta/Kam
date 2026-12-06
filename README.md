@@ -73,7 +73,7 @@ Design notes and roadmap: [docs/architecture/agent-platform.md](docs/architectur
 
 ## Build from source
 
-Requires Windows 10/11 and the .NET 9 SDK.
+Requires Windows 10/11 and the .NET 10 SDK.
 
 ```powershell
 git clone https://github.com/Esquetta/Kam.git

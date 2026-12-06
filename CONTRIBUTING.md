@@ -4,7 +4,7 @@ Kam is an early-stage local desktop agent. Contributions should keep that direct
 
 ## Development Baseline
 
-- Use .NET 9.
+- Use .NET 10.
 - Work from the repository root containing `Kam.sln`.
 - Keep changes scoped to one product slice.
 - Do not commit secrets, generated artifacts, `bin/`, `obj/`, `.vs/`, or local smoke output.
