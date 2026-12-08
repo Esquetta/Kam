@@ -5,7 +5,7 @@ Kam is a desktop AI agent for Windows. You talk or type to it, and a model calls
 This is an early pre-release (v0.3.0), built by one person. Windows only for now.
 
 [![.NET CI](https://github.com/Esquetta/Kam/actions/workflows/dotnet.yml/badge.svg)](https://github.com/Esquetta/Kam/actions/workflows/dotnet.yml)
-[![.NET](https://img.shields.io/badge/.NET-9.0-512BD4)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 [![UI](https://img.shields.io/badge/UI-Avalonia-0B84F3)](https://avaloniaui.net/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -73,7 +73,7 @@ Design notes and roadmap: [docs/architecture/agent-platform.md](docs/architectur
 
 ## Build from source
 
-Requires Windows 10/11 and the .NET 9 SDK.
+Requires Windows 10/11 and the .NET 10 SDK.
 
 ```powershell
 git clone https://github.com/Esquetta/Kam.git

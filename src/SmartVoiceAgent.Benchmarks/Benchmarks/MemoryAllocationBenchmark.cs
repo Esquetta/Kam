@@ -10,7 +10,7 @@ namespace SmartVoiceAgent.Benchmarks;
 /// Memory allocation benchmarks for critical components
 /// </summary>
 [MemoryDiagnoser]
-[SimpleJob(RuntimeMoniker.Net90, baseline: true)]
+[SimpleJob(RuntimeMoniker.Net10_0, baseline: true)]
 public class MemoryAllocationBenchmark
 {
     private ConversationContextManager _contextManager = null!;

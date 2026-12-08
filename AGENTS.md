@@ -19,7 +19,7 @@
 
 | Category | Technologies |
 |----------|-------------|
-| **Framework** | .NET 9.0 |
+| **Framework** | .NET 10.0 |
 | **UI Framework** | Avalonia UI 12.0.3 with ReactiveUI (cross-platform desktop) |
 | **AI/ML** | Microsoft.Extensions.AI 10.5 (OpenAI-compatible and Anthropic chat clients) |
 | **MCP** | ModelContextProtocol 1.4.0 |
@@ -173,7 +173,7 @@ Every tool call passes `IToolPermissionService`. With `AgentRuntime:Enabled=fals
 ## Build and Run Commands
 
 ### Prerequisites
-- .NET 9.0 SDK or later
+- .NET 10.0 SDK or later
 - Windows 10/11, Ubuntu 20.04+, or macOS 11+
 - API keys stored in User Secrets (see Configuration section)
 
@@ -403,7 +403,7 @@ See `RESPONSIVE_DESIGN.md` for full details.
 - Review logs in `%LocalAppData%/Kam/Logs` (MongoDB when `MongoDbConfiguration:ConnectionString` is set)
 
 **Build Errors**
-- Ensure .NET 9.0 SDK is installed: `dotnet --version`
+- Ensure .NET 10.0 SDK is installed: `dotnet --version`
 - Restore packages: `dotnet restore`
 - Clean and rebuild: `dotnet clean && dotnet build`
 

@@ -71,7 +71,7 @@ public sealed class LocalProductionSmokeScriptTests
         var buildJob = workflow[..securityScanJobStart];
         var securityScanJob = workflow[securityScanJobStart..];
 
-        buildJob.Should().Contain("Setup .NET 9");
+        buildJob.Should().Contain("Setup .NET 10");
         buildJob.Should().NotContain("6.0.x");
         securityScanJob.Should().Contain("Setup .NET for security tools");
         securityScanJob.Should().Contain("6.0.x");

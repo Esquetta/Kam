@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Kam runs on .NET 10 (.NET 9 support ended on 2026-11-10). Building from source needs the .NET 10 SDK.
+
 ## [0.3.0] - 2026-11-29
 
 Third pre-release. Same download and first run as before: unzip `Kam-0.3.0-win-x64.zip` (Windows 10/11 x64, self-contained, not code-signed) and run `Kam.exe`, then add a model in Settings > AI Runtime.
