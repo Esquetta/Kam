@@ -8,13 +8,13 @@
 
   <ItemGroup>
     <PackageReference Include="Cortex.Mediator" Version="3.1.2" />
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.5.2" />
-    <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="10.0.8" />
-    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.8" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.8" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.8" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.8" />
-    <PackageReference Include="System.Drawing.Common" Version="10.0.8" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.16" />
     <PackageReference Include="Whisper.net" Version="1.9.0" />
   </ItemGroup>
 
